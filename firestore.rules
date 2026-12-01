@@ -1250,6 +1250,13 @@ service cloud.firestore {
       allow write: if isOwner() && request.resource.data.keys().hasOnly(['key'])
         && request.resource.data.key is string && request.resource.data.key.matches('^[A-Za-z0-9]{10,64}$');
     }
+    // 지도 토큰 (Mapbox 공개 토큰 pk.…): 누구나 읽고, 관리자만 바꿔요
+    match /meta/mapbox {
+      allow get: if signedIn();
+      allow write: if isOwner() && request.resource.data.keys().hasOnly(['key'])
+        && request.resource.data.key is string && request.resource.data.key.matches('^pk[.][A-Za-z0-9_-]{20,}[.][A-Za-z0-9_-]{10,}$')
+        && request.resource.data.key.size() <= 300;
+    }
     match /meta/noticeIndex {
       allow get: if signedIn();
       allow write: if isOwner() && adminDelOk() && request.resource.data.keys().hasOnly(['ids'])

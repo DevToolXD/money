@@ -16,7 +16,7 @@ pub mod play;
 pub mod trade;
 pub mod viewport;
 pub mod presence;
-pub mod reels;
+pub mod map;
 pub mod reel_comments;
 pub mod shop;
 pub mod algo;

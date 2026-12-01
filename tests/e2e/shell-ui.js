@@ -80,9 +80,9 @@ const active = (p) => p.evaluate(() => document.querySelector('.screen.is-active
   await p.waitForTimeout(2000);
   ok('상태 버튼은 숨어 있어요', await p.isHidden('#status-fab'));
   const labels = await p.evaluate(() => [...document.querySelectorAll('.tabbar .tab:not(.tab-account) .tab-label')].map((e) => e.textContent));
-  ok('첫 쪽: 메시지·릴스·랭킹·SNS', labels.join(',') === '메시지,릴스,랭킹,SNS');
-  await tab(p, 'reels'); await p.waitForTimeout(1500);
-  ok('릴스 탭: 게시물이 없으면 안내', (await active(p)) === 'reels' && (await text(p, '#reels')).includes('아직 게시물이 없어요'));
+  ok('첫 쪽: 메시지·지도·랭킹·SNS', labels.join(',') === '메시지,지도,랭킹,SNS');
+  await tab(p, 'map'); await p.waitForTimeout(1500);
+  ok('지도 탭: 토큰이 없으면 안내', (await active(p)) === 'map' && (await text(p, '#map-empty')).includes('지도 키가 아직 없어요'));
   await tab(p, 'shop'); await p.waitForTimeout(1500);
   ok('상점 탭: 지도 자리에 상점이 열려요', (await active(p)) === 'shop' && await p.isVisible('#shop-root'));
   await tab(p, 'game'); await p.waitForTimeout(2500);

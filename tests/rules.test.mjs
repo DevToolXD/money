@@ -303,6 +303,17 @@ await t("GIF 댓글: GIPHY 주소만", async () => {
   await assertFails(reply("javascript:alert(1)"));
   await assertSucceeds(reply("https://media.giphy.com/media/3o7TKSjRrfIPjeiVyM/200w.webp"));
 });
+await t("Mapbox 토큰: 모두 읽고 관리자만 써요", async () => {
+  await seed(seedBase);
+  const A = pw("uA", "alice"), O = pw("uOwner", "owner");
+  const K = "pk.eyJ1IjoiYWJjZGVmZ2hpamtsbW5vcCIsImEiOiJjbDEyMzQ1Njc4OTAifQ.AbCdEfGhIjKlMnOpQr";
+  await assertFails(setDoc(doc(A, "meta/mapbox"), { key: K }));
+  await assertSucceeds(setDoc(doc(O, "meta/mapbox"), { key: K }));
+  await assertFails(setDoc(doc(O, "meta/mapbox"), { key: "sk.abc" }));
+  await assertFails(setDoc(doc(O, "meta/mapbox"), { key: "<script>" }));
+  await assertFails(setDoc(doc(O, "meta/mapbox"), { key: K, x: 1 }));
+  await assertSucceeds(getDoc(doc(A, "meta/mapbox")));
+});
 await t("GIF 검색 키: 모두 읽고 관리자만 써요", async () => {
   await seed(seedBase);
   const A = pw("uA", "alice");

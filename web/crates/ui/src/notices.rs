@@ -78,7 +78,11 @@ pub fn check() {
     SHOWING.set(true);
     spawn_local(async {
         match cloud::unseen_notice().await {
-            Ok(Some(n)) => show_full(n),
+            Ok(Some(n)) => {
+                // 새 공지는 알림으로도 알려요 (위쪽 유리 판 + 알림을 켜 둔 폰에는 진짜 폰 알림)
+                crate::notify::show_info("공지", &n.title);
+                show_full(n)
+            }
             Ok(None) => SHOWING.set(false),
             Err(e) => {
                 cloud::warn(&format!("공지를 확인하지 못했어요: {e}"));

@@ -39,7 +39,7 @@ const PAGE: Preset = Preset { w: 20.0, z: 1.0 }; // 핫바 넘기기: 튕기지 
 // 핫바: 옆으로 넘기면 바 안의 내용만 다음 쪽으로 바뀌어요 (프로필 버튼은 그대로)
 const PAGES: [[(&str, &str); 4]; 2] = [
     // 메시지·SNS 말고는 새로 만들 자리라 비워 두었어요 (무제)
-    [("messages", "메시지"), ("reels", "릴스"), ("ranking", "랭킹"), ("untitled3", "SNS")],
+    [("messages", "메시지"), ("map", "지도"), ("ranking", "랭킹"), ("untitled3", "SNS")],
     [("play", "놀기"), ("shop", "상점"), ("trade", "거래"), ("game", "게임")],
 ];
 

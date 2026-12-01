@@ -145,6 +145,7 @@ pub(crate) fn go_screen(name: &str) {
     show_screen(name);
     if name == "manage" {
         crate::reel_comments::bind_manage();
+        crate::map::bind_manage();
     }
     if name == "manage" {
         crate::manage::refresh();
@@ -381,7 +382,7 @@ fn setup_tabbar(first: &str) {
             "ranking" => ranking::load(false),
             "untitled3" => crate::sns::open(),
             "trade" => crate::trade::open(),
-            "reels" => crate::reels::open(),
+            "map" => crate::map::open(),
             "shop" => crate::shop::open(),
             "game" => crate::game::open(),
             "play" => crate::play::open(),
@@ -467,6 +468,12 @@ pub(crate) fn boot(cloud_v: JsValue) {
         }
         crate::money::start_wallet();
         crate::notices::check();
+        // 앱을 다시 열어 보면(뒤에 있다가 돌아오면) 새 공지가 있는지 한 번 확인해요
+        dom::on(&dom::doc(), "visibilitychange", |_| {
+            if !dom::doc().hidden() {
+                crate::notices::check();
+            }
+        });
         crate::chat::start();
         crate::presence::start();
         preload();

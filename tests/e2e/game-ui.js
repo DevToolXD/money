@@ -34,15 +34,6 @@ const int = (f) => Number(f?.integerValue ?? f?.doubleValue ?? 0);
   const A = await mk('붉은병사', 'ga' + t);
   const B = await mk('푸른병사', 'gb' + t);
 
-  // 릴스: SNS에 올린 게시물이 한 화면에 하나씩 보여요
-  await A.evaluate(() => window.cloud.postCreate('릴스 시험 게시물', '', '', ''));
-  await go(B, 'reels'); await B.waitForTimeout(1500);
-  ok('릴스: 올린 게시물이 화면 가득', (await B.textContent('#reels')).includes('릴스 시험 게시물') && await B.isVisible('#reels .rl-s .rl-big'));
-  ok('릴스: 쓴 사람·좋아요·댓글', (await B.textContent('#reels .rl-who')).includes('붉은병사') && await B.isVisible('#reels [data-act="like"]') && await B.isVisible('#reels [data-act="replies"]'));
-  await B.dblclick('#reels .rl-s', { position: { x: 60, y: 120 } }); await B.waitForTimeout(1500);
-  ok('릴스: 두 번 누르면 좋아요', await B.evaluate(() => document.querySelector('#reels [data-act="like"]').classList.contains('on')));
-  await B.screenshot({ path: path.join(__dirname, 'shots', 'reels.png') });
-
   // 게임: 처음엔 10:10, 팀 고르기
   await go(A, 'game');
   ok('지도 26개 지역(소련은 실제 주 경계), 처음엔 1942년 판도', (await A.evaluate(() => document.querySelectorAll('#gm-regs path').length)) === 26 && (await blues(A)) === 10);

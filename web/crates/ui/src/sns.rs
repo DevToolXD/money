@@ -242,7 +242,6 @@ fn paint_feed() {
     if was_empty && filled {
         dom::reveal(&el);
     }
-    crate::reels::repaint();
 }
 
 /// 댓글이 있는 글의 마지막 댓글을 읽어 와요 (아직 모르는 것만)

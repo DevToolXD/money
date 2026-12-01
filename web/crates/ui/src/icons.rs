@@ -36,6 +36,11 @@ const TRADE: &[Part] = &[
     Part { d: "M22 18.5H6.5l4 4", stroke: 1.5, fill: false, alpha: 1.0, evenodd: false, transform: None },
 ];
 // 지도: 접힌 지도
+// 지도: 접힌 지도
+const MAP: &[Part] = &[
+    Part { d: "M3.5 7.2 10 4.5l8 2.7 6.5-2.7v16.3L18 23.5l-8-2.7-6.5 2.7Z", stroke: 1.5, fill: false, alpha: 1.0, evenodd: false, transform: None },
+    Part { d: "M10 4.5v16.3M18 7.2v16.3", stroke: 1.5, fill: false, alpha: 1.0, evenodd: false, transform: None },
+];
 // 놀기: 달력 위에 별 (약속)
 const PLAY: &[Part] = &[
     Part { d: "M4.5 8.5a2.5 2.5 0 0 1 2.5-2.5h14a2.5 2.5 0 0 1 2.5 2.5V22a2.5 2.5 0 0 1-2.5 2.5H7A2.5 2.5 0 0 1 4.5 22Z", stroke: 1.5, fill: false, alpha: 1.0, evenodd: false, transform: None },
@@ -43,11 +48,6 @@ const PLAY: &[Part] = &[
     Part { d: "M14 14.2l1.3 2.6 2.9.4-2.1 2 .5 2.9-2.6-1.4-2.6 1.4.5-2.9-2.1-2 2.9-.4Z", stroke: 1.3, fill: false, alpha: 1.0, evenodd: false, transform: None },
 ];
 // 릴스: 둥근 사각형 안의 재생 삼각형
-const REELS: &[Part] = &[
-    Part { d: "M8 4h12a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4Z", stroke: 1.5, fill: false, alpha: 1.0, evenodd: false, transform: None },
-    Part { d: "M4 9.5h20M9.5 4l3 5.5M16 4l3 5.5", stroke: 1.5, fill: false, alpha: 1.0, evenodd: false, transform: None },
-    Part { d: "M12 13.5v6l5-3Z", stroke: 1.5, fill: false, alpha: 1.0, evenodd: false, transform: None },
-];
 // 게임: 게임 콘솔 패드 (십자키와 버튼 두 개)
 const GAME: &[Part] = &[
     Part { d: "M9 8.5h10a5 5 0 0 1 4.9 4l1.4 6.4a2.8 2.8 0 0 1-4.8 2.5L17.8 18.6h-7.6l-2.7 2.8a2.8 2.8 0 0 1-4.8-2.5l1.4-6.4A5 5 0 0 1 9 8.5z", stroke: 1.5, fill: false, alpha: 1.0, evenodd: false, transform: None },
@@ -113,7 +113,7 @@ pub fn icon(name: &str) -> Option<&'static [Part]> {
         "messages" => MESSAGES,
         "money" => MONEY,
         "work" => WORK,
-        "reels" => REELS,
+        "map" => MAP,
         "game" => GAME,
         "play" => PLAY,
         "trade" => TRADE,
