@@ -2411,6 +2411,8 @@ button:active, .row:active, .chat-row:active, .sns-p:active, .rk-row:active, .rk
 .map-ctl .glass-btn { width: 44px; height: 44px; padding: 0; display: grid; place-items: center; }
 .map-ctl svg { width: 22px; height: 22px; }
 .map-attr { position: absolute; left: 8px; bottom: calc(var(--bar-h) + env(safe-area-inset-bottom, 0px) + 26px); padding: 1px 6px; border-radius: 6px; font-size: 10px; color: rgba(255, 255, 255, 0.8); background: rgba(0, 0, 0, 0.35); pointer-events: none; }
+/* 잠깐 숨김: 워터마크(출처)와 확대·축소 버튼 (다시 보이려면 이 줄을 지워요) */
+.map-ctl, .map-attr { display: none !important; }
 .map-empty { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; gap: 6px; text-align: center; padding: 24px; color: #fff; }
 .map-empty[hidden] { display: none; }
 .map-empty b { font-size: 20px; font-weight: 800; }
