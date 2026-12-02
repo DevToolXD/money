@@ -1,0 +1,44 @@
+// 화면: 지도 탭 (Mapbox GL). 지도 상자가 화면 가득한지(높이 0이라 검은 화면만 보이던 버그), 지도가 그려지는지, 토큰이 틀리면 까닭을 보여주는지
+const { chromium } = require('playwright');
+const fs = require('fs');
+const path = require('path');
+const emu = fs.readFileSync(path.join(__dirname, '..', 'out', 'firebase.emu.js'), 'utf8');
+const res = []; const ok = (n, v) => { res.push(!!v); console.log((v ? 'PASS ' : 'FAIL ') + n); };
+// 진짜 Mapbox 대신 3D 건물 하나만 있는 작은 스타일을 줘요
+const STYLE = { version: 8, sources: { g: { type: 'geojson', data: { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { h: 80 }, geometry: { type: 'Polygon', coordinates: [[[126.97, 37.56], [126.985, 37.56], [126.985, 37.57], [126.97, 37.57], [126.97, 37.56]]] } }] } } }, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#dde3ea' } }, { id: 'b3d', type: 'fill-extrusion', source: 'g', paint: { 'fill-extrusion-color': '#8899aa', 'fill-extrusion-height': ['get', 'h'] } }] };
+const open = async (b, status) => {
+  const page = await (await b.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+  const errs = []; page.on('pageerror', (e) => errs.push(e.message));
+  await page.route('**/app/firebase.js*', (r) => r.fulfill({ contentType: 'text/javascript', body: emu }));
+  await page.route('**/index.html*', async (r) => { const resp = await r.fetch(); const t = (await resp.text()).replace("connect-src 'self'", "connect-src 'self' http://127.0.0.1:*"); r.fulfill({ response: resp, body: t }); });
+  await page.route('https://api.mapbox.com/**', (r) => (status === 200 && r.request().url().includes('/styles/v1/mapbox/standard')
+    ? r.fulfill({ contentType: 'application/json', body: JSON.stringify(STYLE) })
+    : r.fulfill({ status: status === 200 ? 404 : status, contentType: 'application/json', body: '{"message":"x"}' })));
+  await page.route('https://events.mapbox.com/**', (r) => r.fulfill({ status: 204, body: '' }));
+  await page.goto('http://127.0.0.1:8765/index.html'); await page.waitForTimeout(3000);
+  // 관리 탭에서 넣은 토큰이 있는 셈 쳐요
+  await page.evaluate(() => { window.cloud.mapboxGet = async () => 'pk.eyJ1IjoidGVzdHRlc3R0ZXN0IiwiYSI6ImFiYyJ9.AbCdEfGhIjKlMnOp'; });
+  await page.evaluate(() => document.querySelector('.tabbar .tab[data-tab="map"]').click());
+  await page.waitForTimeout(6000);
+  return { page, errs };
+};
+(async () => {
+  const b = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium', args: ['--no-sandbox', '--disable-web-security', '--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  const { page: p, errs } = await open(b, 200);
+  const box = await p.evaluate(() => { const r = document.getElementById('map-view').getBoundingClientRect(); return [r.width, r.height]; });
+  ok('지도 상자가 화면 가득 (높이 0이면 검은 화면)', box[0] === 390 && box[1] === 844);
+  ok('Mapbox 지도가 붙었어요', await p.evaluate(() => !!document.querySelector('#map-view.mapboxgl-map canvas.mapboxgl-canvas')));
+  const cv = await p.evaluate(() => { const c = document.querySelector('#map-view canvas'); return c ? [c.clientWidth, c.clientHeight] : [0, 0]; });
+  ok('그림판도 화면 가득', cv[0] === 390 && cv[1] === 844);
+  ok('토큰이 있으면 안내는 숨어요', await p.isHidden('#map-empty'));
+  // 그림판 가운데가 검은색이 아니에요 (바탕색이 그려졌어요)
+  const shot = await p.screenshot({ path: path.join(__dirname, 'shots', 'map.png'), clip: { x: 20, y: 300, width: 40, height: 40 } });
+  ok('검은 화면이 아니에요', await p.evaluate(async (b64) => { const i = new Image(); i.src = 'data:image/png;base64,' + b64; await i.decode(); const c = document.createElement('canvas'); c.width = 4; c.height = 4; const x = c.getContext('2d'); x.drawImage(i, 0, 0, 4, 4); const d = x.getImageData(1, 1, 1, 1).data; return d[0] + d[1] + d[2] > 200; }, shot.toString('base64')));
+  ok('페이지 오류 없음', errs.length === 0);
+  const { page: q } = await open(b, 401);
+  ok('토큰이 틀리면 까닭을 보여줘요', !(await q.isHidden('#map-empty')) && ((await q.textContent('#map-empty')) || '').includes('토큰이 맞지 않아요'));
+  await b.close();
+  const n = res.filter(Boolean).length;
+  console.log(`${n}/${res.length} 통과`);
+  process.exit(n === res.length ? 0 : 1);
+})();

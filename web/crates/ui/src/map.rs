@@ -131,6 +131,31 @@ fn make_map() {
     })
     .into_js_value();
     call(&m, "on", &[JsValue::from_str("moveend"), on_end]);
+    // 처음 그릴 때 상자 크기를 다시 재요 (CSS가 늦게 와도 맞게)
+    let m3 = m.clone();
+    let on_load = Closure::<dyn FnMut()>::new(move || {
+        call(&m3, "resize", &[]);
+    })
+    .into_js_value();
+    call(&m, "on", &[JsValue::from_str("load"), on_load]);
+    // 토큰이 틀렸거나 막혔으면 검은 화면 대신 까닭을 보여줘요
+    let on_err = Closure::<dyn FnMut(JsValue)>::new(move |e: JsValue| {
+        let err = get(&e, "error");
+        let status = get(&err, "status").as_f64().unwrap_or(0.0) as i32;
+        let msg = get(&err, "message").as_string().unwrap_or_default();
+        cloud::warn(&format!("지도 오류: {status} {msg}"));
+        let why = match status {
+            401 => "토큰이 맞지 않아요. 관리 탭에서 Mapbox 공개 토큰(pk.)을 다시 넣어 주세요",
+            403 => "이 사이트 주소에서 토큰을 쓸 수 없어요. Mapbox 토큰의 URL 제한을 확인해 주세요",
+            _ => return,
+        };
+        if let Some(el) = by_id("map-empty") {
+            el.set_inner_html(&format!("<b>지도를 불러오지 못했어요</b><p>{}</p>", dom::esc(why)));
+            el.set_hidden(false);
+        }
+    })
+    .into_js_value();
+    call(&m, "on", &[JsValue::from_str("error"), on_err]);
     MAP.with(|x| *x.borrow_mut() = Some(m));
 }
 

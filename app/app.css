@@ -2404,6 +2404,8 @@ button:active, .row:active, .chat-row:active, .sns-p:active, .rk-row:active, .rk
 #screen-map { padding: 0; overflow: hidden; background: #0d1117; }
 .map-card { position: absolute; inset: 0; overflow: hidden; background: #0d1117; }
 .map-view { position: absolute; inset: 0; touch-action: none; overflow: hidden; -webkit-user-select: none; user-select: none; }
+/* Mapbox CSS의 .mapboxgl-map{position:relative}가 나중에 와서 덮으면 높이가 0이 돼 검은 화면만 보여요. id로 이겨요 */
+#map-view, #map-view.mapboxgl-map { position: absolute; inset: 0; width: 100%; height: 100%; }
 /* 잠깐 숨김: 워터마크(Mapbox 로고·출처). 다시 보이려면 이 줄을 지워요 */
 .map-view .mapboxgl-ctrl-bottom-left, .map-view .mapboxgl-ctrl-bottom-right { display: none !important; }
 .map-empty { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; gap: 6px; text-align: center; padding: 24px; color: #fff; }
