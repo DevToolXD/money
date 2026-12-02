@@ -7,11 +7,11 @@ const res = []; const ok = (n, v) => { res.push(!!v); console.log((v ? 'PASS ' :
 // 진짜 Mapbox 대신 3D 건물 하나만 있는 작은 스타일을 줘요
 const STYLE = { version: 8, sources: { g: { type: 'geojson', data: { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { h: 80 }, geometry: { type: 'Polygon', coordinates: [[[126.97, 37.56], [126.985, 37.56], [126.985, 37.57], [126.97, 37.57], [126.97, 37.56]]] } }] } } }, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#dde3ea' } }, { id: 'b3d', type: 'fill-extrusion', source: 'g', paint: { 'fill-extrusion-color': '#8899aa', 'fill-extrusion-height': ['get', 'h'] } }] };
 const open = async (b, status) => {
-  const page = await (await b.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+  const page = await (await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3 })).newPage();
   const errs = []; page.on('pageerror', (e) => errs.push(e.message));
   await page.route('**/app/firebase.js*', (r) => r.fulfill({ contentType: 'text/javascript', body: emu }));
   await page.route('**/index.html*', async (r) => { const resp = await r.fetch(); const t = (await resp.text()).replace("connect-src 'self'", "connect-src 'self' http://127.0.0.1:*"); r.fulfill({ response: resp, body: t }); });
-  await page.route('https://api.mapbox.com/**', (r) => (status === 200 && r.request().url().includes('/styles/v1/mapbox/standard')
+  await page.route('https://api.mapbox.com/**', (r) => (status === 200 && r.request().url().includes('/styles/v1/mapbox/streets-v12')
     ? r.fulfill({ contentType: 'application/json', body: JSON.stringify(STYLE) })
     : r.fulfill({ status: status === 200 ? 404 : status, contentType: 'application/json', body: '{"message":"x"}' })));
   await page.route('https://events.mapbox.com/**', (r) => r.fulfill({ status: 204, body: '' }));
@@ -34,6 +34,7 @@ const open = async (b, status) => {
   // 그림판 가운데가 검은색이 아니에요 (바탕색이 그려졌어요)
   const shot = await p.screenshot({ path: path.join(__dirname, 'shots', 'map.png'), clip: { x: 20, y: 300, width: 40, height: 40 } });
   ok('검은 화면이 아니에요', await p.evaluate(async (b64) => { const i = new Image(); i.src = 'data:image/png;base64,' + b64; await i.decode(); const c = document.createElement('canvas'); c.width = 4; c.height = 4; const x = c.getContext('2d'); x.drawImage(i, 0, 0, 4, 4); const d = x.getImageData(1, 1, 1, 1).data; return d[0] + d[1] + d[2] > 200; }, shot.toString('base64')));
+  ok('폰 화면 밀도는 2배까지만 그려요', await p.evaluate(() => { const c = document.querySelector('#map-view canvas'); return c.width <= c.clientWidth * 2; }));
   ok('페이지 오류 없음', errs.length === 0);
   const { page: q } = await open(b, 401);
   ok('토큰이 틀리면 까닭을 보여줘요', !(await q.isHidden('#map-empty')) && ((await q.textContent('#map-empty')) || '').includes('토큰이 맞지 않아요'));

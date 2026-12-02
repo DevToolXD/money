@@ -1,4 +1,4 @@
-//! 지도 탭: Mapbox GL (Standard 스타일, 3D 건물·조명). 토큰은 관리 탭에서 넣고 서버(meta/mapbox)에 저장돼요.
+//! 지도 탭: Mapbox GL (Streets 스타일 + 3D 건물). Standard 스타일(그림자·조명·3D 나무·랜드마크 모형)은 폰에서 너무 버벅여서 가벼운 Streets에 건물 높이만 세워요. 토큰은 관리 탭에서 넣고 서버(meta/mapbox)에 저장돼요.
 //! Mapbox GL은 Mapbox가 JS로만 주는 라이브러리라 `app/vendor/`에 그대로 두고 (우리 코드가 아니에요), 부르는 쪽은 모두 러스트예요.
 //! CSP를 지키려고 blob 워커 대신 따로 둔 워커 파일을 쓰는 CSP 묶음(mapbox-gl-csp.js)을 써요. 지도 탭을 처음 열 때만 받아요.
 //! 위치 권한은 묻지 않아요 (처음엔 서울, 마지막으로 본 자리를 기억해요).
@@ -14,7 +14,23 @@ use crate::dom::{self, by_id};
 const LIB: &str = "app/vendor/mapbox-gl-csp.js?v=3.34.2";
 const WORKER: &str = "app/vendor/mapbox-gl-csp-worker.js?v=3.34.2";
 const CSS: &str = "app/vendor/mapbox-gl.css?v=3.34.2";
-const STYLE: &str = "mapbox://styles/mapbox/standard";
+const STYLE: &str = "mapbox://styles/mapbox/streets-v12";
+/// 폰은 화면 밀도가 3배라 지도가 그리는 점이 너무 많아요. 2배까지만 그려요 (글씨는 거의 그대로 선명해요)
+const MAX_DPR: f64 = 2.0;
+
+/// Mapbox는 지도 옵션 없이 window.devicePixelRatio를 바로 읽어요. 그래서 라이브러리를 붙이기 전에 그 값을 2배까지로 막아요.
+/// 그림판(canvas)에 그리는 곳만 이 값을 읽고, 글자·사진 같은 화면 모양은 브라우저가 진짜 밀도로 그려서 그대로예요
+fn cap_dpr() {
+    let w = js_sys::global();
+    let real = get(&w, "devicePixelRatio").as_f64().unwrap_or(1.0);
+    if real <= MAX_DPR {
+        return;
+    }
+    let getter = Closure::<dyn Fn() -> f64>::new(|| MAX_DPR).into_js_value();
+    let desc = dom::obj(&[("get", getter), ("configurable", JsValue::TRUE)]);
+    let (wo, d): (&js_sys::Object, &js_sys::Object) = (w.unchecked_ref(), desc.unchecked_ref());
+    let _ = js_sys::Object::define_property(wo, &JsValue::from_str("devicePixelRatio"), d);
+}
 
 thread_local! {
     static BOUND: Cell<bool> = const { Cell::new(false) };
@@ -65,6 +81,7 @@ fn load_lib() {
     if LOADING.replace(true) {
         return;
     }
+    cap_dpr();
     let d = dom::doc();
     if let Ok(link) = d.create_element("link") {
         let _ = link.set_attribute("rel", "stylesheet");
@@ -83,6 +100,41 @@ fn load_lib() {
     if let Some(h) = d.head() {
         let _ = h.append_child(&s);
     }
+}
+
+/// 3D 건물: Streets 스타일의 건물 자료(composite 소스의 building 층)에 높이를 줘서 세워요. 글씨 아래에 깔아요
+fn add_buildings(m: &JsValue) {
+    if call(m, "getSource", &[JsValue::from_str("composite")]).is_falsy() || call(m, "getLayer", &[JsValue::from_str("b3d")]).is_truthy() {
+        return;
+    }
+    // 첫 글씨 층 (그 아래에 넣어요)
+    let layers = get(&call(m, "getStyle", &[]), "layers");
+    let before = js_sys::Array::from(&layers)
+        .iter()
+        .find(|l| get(l, "type").as_string().as_deref() == Some("symbol") && get(&get(l, "layout"), "text-field").is_truthy())
+        .map(|l| get(&l, "id"))
+        .unwrap_or(JsValue::UNDEFINED);
+    let zoom_in = |key: &str| -> JsValue {
+        js_sys::JSON::parse(&format!(r#"["interpolate",["linear"],["zoom"],15,0,15.05,["get","{key}"]]"#)).unwrap_or(JsValue::NULL)
+    };
+    let layer = dom::obj(&[
+        ("id", JsValue::from_str("b3d")),
+        ("source", JsValue::from_str("composite")),
+        ("source-layer", JsValue::from_str("building")),
+        ("filter", js_sys::JSON::parse(r#"["==",["get","extrude"],"true"]"#).unwrap_or(JsValue::NULL)),
+        ("type", JsValue::from_str("fill-extrusion")),
+        ("minzoom", 15.0.into()),
+        (
+            "paint",
+            dom::obj(&[
+                ("fill-extrusion-color", JsValue::from_str("#d6d3cc")),
+                ("fill-extrusion-height", zoom_in("height")),
+                ("fill-extrusion-base", zoom_in("min_height")),
+                ("fill-extrusion-opacity", 0.85.into()),
+            ]),
+        ),
+    ]);
+    call(m, "addLayer", &[layer, before]);
 }
 
 /// 지도를 만들어요 (Standard 스타일은 3D 건물·나무·조명이 기본으로 들어 있어요)
@@ -106,7 +158,8 @@ fn make_map() {
         ("bearing", bearing.into()),
         ("language", JsValue::from_str("ko")),
         ("attributionControl", JsValue::FALSE),
-        ("projection", JsValue::from_str("globe")),
+        ("projection", JsValue::from_str("mercator")),
+        ("performanceMetricsCollection", JsValue::FALSE),
     ]);
     let Ok(m) = Reflect::construct(&ctor, &js_sys::Array::of1(&opts)) else {
         return crate::shell::toast("이 기기에서는 지도를 그릴 수 없어요 (WebGL이 꺼져 있어요)");
@@ -135,6 +188,7 @@ fn make_map() {
     let m3 = m.clone();
     let on_load = Closure::<dyn FnMut()>::new(move || {
         call(&m3, "resize", &[]);
+        add_buildings(&m3);
     })
     .into_js_value();
     call(&m, "on", &[JsValue::from_str("load"), on_load]);
