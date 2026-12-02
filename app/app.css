@@ -2406,6 +2406,15 @@ button:active, .row:active, .chat-row:active, .sns-p:active, .rk-row:active, .rk
 .map-view { position: absolute; inset: 0; touch-action: none; overflow: hidden; -webkit-user-select: none; user-select: none; }
 /* Mapbox CSS의 .mapboxgl-map{position:relative}가 나중에 와서 덮으면 높이가 0이 돼 검은 화면만 보여요. id로 이겨요 */
 #map-view, #map-view.mapboxgl-map { position: absolute; inset: 0; width: 100%; height: 100%; }
+.map-ctl { position: absolute; right: 12px; top: calc(env(safe-area-inset-top, 0px) + 66px); display: grid; gap: 8px; }
+.map-ctl .glass-btn { width: 44px; height: 44px; padding: 0; display: grid; place-items: center; }
+.map-ctl .glass-btn svg { width: 22px; height: 22px; }
+.map-ctl .glass-btn.on { color: #0a7cff; }
+/* 내 위치: 파란 점 + 퍼지는 고리 */
+.map-me { width: 20px; height: 20px; border-radius: 50%; background: #0a7cff; border: 3px solid #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, .35); position: relative; }
+.map-me::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; background: rgba(10, 124, 255, .35); animation: map-me-pulse 2s ease-out infinite; }
+@keyframes map-me-pulse { from { transform: scale(1); opacity: .9; } to { transform: scale(3); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .map-me::after { animation: none; } }
 /* 잠깐 숨김: 워터마크(Mapbox 로고·출처). 다시 보이려면 이 줄을 지워요 */
 .map-view .mapboxgl-ctrl-bottom-left, .map-view .mapboxgl-ctrl-bottom-right { display: none !important; }
 .map-empty { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; gap: 6px; text-align: center; padding: 24px; color: #fff; }

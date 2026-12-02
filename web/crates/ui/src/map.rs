@@ -34,6 +34,7 @@ fn cap_dpr() {
 
 thread_local! {
     static BOUND: Cell<bool> = const { Cell::new(false) };
+    static BTN: Cell<bool> = const { Cell::new(false) };
     /// 라이브러리를 받는 중이거나 받았어요
     static LOADING: Cell<bool> = const { Cell::new(false) };
     /// 띄운 지도 (mapboxgl.Map)
@@ -41,6 +42,84 @@ thread_local! {
     /// Mapbox 토큰 (세션마다 한 번만 읽어요)
     static KEY: RefCell<Option<String>> = const { RefCell::new(None) };
     static MANAGE_BOUND: Cell<bool> = const { Cell::new(false) };
+    /// 내 위치 표시 (파란 점 Marker)와 위치 보기 번호
+    static ME: RefCell<Option<JsValue>> = const { RefCell::new(None) };
+    static WATCH: Cell<Option<i32>> = const { Cell::new(None) };
+}
+
+/// 운전할 때 쓰는 것(길 이름·번호 표지·일방통행 화살표·교차로·신호·교통)은 지도에서 숨겨요
+const DRIVING: [&str; 9] = ["road-label", "shield", "oneway", "intersection", "turning", "traffic", "signal", "motorway-junction", "road-exit"];
+fn hide_driving(m: &JsValue) {
+    let layers = get(&call(m, "getStyle", &[]), "layers");
+    for l in js_sys::Array::from(&layers).iter() {
+        let id = get(&l, "id").as_string().unwrap_or_default();
+        if DRIVING.iter().any(|k| id.contains(k)) {
+            call(m, "setLayoutProperty", &[JsValue::from_str(&id), JsValue::from_str("visibility"), JsValue::from_str("none")]);
+        }
+    }
+}
+
+fn geo() -> JsValue {
+    get(&web_sys::window().map(|w| w.navigator().into()).unwrap_or(JsValue::UNDEFINED), "geolocation")
+}
+fn set_loc_btn(on: bool) {
+    if let Some(b) = by_id("map-loc") {
+        let _ = b.class_list().toggle_with_force("on", on);
+    }
+}
+/// 내 위치를 따라가며 파란 점을 그려요. 처음 누를 때만 휴대폰이 권한을 물어요. center면 그 자리로 옮겨요
+fn locate(center: bool) {
+    let g = geo();
+    if g.is_undefined() || WATCH.get().is_some() {
+        if center {
+            fly_to_me();
+        }
+        return;
+    }
+    let first = std::rc::Rc::new(Cell::new(center));
+    let ok = Closure::<dyn FnMut(JsValue)>::new(move |pos: JsValue| {
+        let c = get(&pos, "coords");
+        let (la, lo) = (get(&c, "latitude").as_f64().unwrap_or(0.0), get(&c, "longitude").as_f64().unwrap_or(0.0));
+        let Some(m) = MAP.with(|m| m.borrow().clone()) else { return };
+        let me = ME.with(|x| x.borrow().clone());
+        match me {
+            Some(me) => {
+                call(&me, "setLngLat", &[arr(&[lo, la])]);
+            }
+            None => {
+                let Ok(el) = dom::doc().create_element("div") else { return };
+                el.set_class_name("map-me");
+                let Ok(ctor) = get(&gl(), "Marker").dyn_into::<js_sys::Function>() else { return };
+                let Ok(mk) = Reflect::construct(&ctor, &js_sys::Array::of1(&dom::obj(&[("element", el.into())]))) else { return };
+                let mk: JsValue = mk.into();
+                call(&mk, "setLngLat", &[arr(&[lo, la])]);
+                call(&mk, "addTo", &[m.clone()]);
+                ME.with(|x| *x.borrow_mut() = Some(mk));
+            }
+        }
+        set_loc_btn(true);
+        dom::store_set("map-loc", "1");
+        if first.replace(false) {
+            fly_to_me();
+        }
+    })
+    .into_js_value();
+    let err = Closure::<dyn FnMut(JsValue)>::new(move |_e: JsValue| {
+        WATCH.set(None);
+        set_loc_btn(false);
+        dom::store_set("map-loc", "");
+        crate::shell::toast("내 위치를 가져오지 못했어요. 휴대폰 설정에서 이 사이트의 위치 권한을 허용해 주세요");
+    })
+    .into_js_value();
+    let opts = dom::obj(&[("enableHighAccuracy", JsValue::TRUE), ("maximumAge", 5000.0.into()), ("timeout", 20000.0.into())]);
+    let id = call(&g, "watchPosition", &[ok, err, opts]);
+    WATCH.set(id.as_f64().map(|v| v as i32));
+}
+fn fly_to_me() {
+    let (Some(m), Some(me)) = (MAP.with(|m| m.borrow().clone()), ME.with(|x| x.borrow().clone())) else { return };
+    let ll = call(&me, "getLngLat", &[]);
+    let z = call(&m, "getZoom", &[]).as_f64().unwrap_or(15.0).max(16.0);
+    call(&m, "easeTo", &[dom::obj(&[("center", ll), ("zoom", z.into()), ("duration", 900.0.into())])]);
 }
 
 fn get(o: &JsValue, k: &str) -> JsValue {
@@ -188,7 +267,12 @@ fn make_map() {
     let m3 = m.clone();
     let on_load = Closure::<dyn FnMut()>::new(move || {
         call(&m3, "resize", &[]);
+        hide_driving(&m3);
         add_buildings(&m3);
+        // 전에 위치를 켜 뒀으면 (이미 허락했으니 묻지 않아요) 다시 켜요
+        if dom::store_get("map-loc", "") == "1" {
+            locate(false);
+        }
     })
     .into_js_value();
     call(&m, "on", &[JsValue::from_str("load"), on_load]);
@@ -211,6 +295,12 @@ fn make_map() {
     .into_js_value();
     call(&m, "on", &[JsValue::from_str("error"), on_err]);
     MAP.with(|x| *x.borrow_mut() = Some(m));
+    if !BTN.replace(true) {
+        if let Some(b) = by_id("map-loc") {
+            // 처음 누르면 위치를 켜고(권한을 물어요), 이미 켜져 있으면 내 자리로 돌아와요
+            dom::on(&b, "click", |_| locate(true));
+        }
+    }
 }
 
 /// Mapbox 토큰: 서버에서 읽어요 (없으면 빈 글)
@@ -253,6 +343,10 @@ pub fn bind_manage() {
                         if let Some(m) = MAP.with(|m| m.borrow_mut().take()) {
                             call(&m, "remove", &[]);
                         }
+                        if let Some(id) = WATCH.take() {
+                            call(&geo(), "clearWatch", &[JsValue::from_f64(id as f64)]);
+                        }
+                        ME.with(|x| *x.borrow_mut() = None);
                         crate::shell::toast("지도 토큰을 저장했어요");
                     }
                     Err(e) => crate::shell::toast(&format!("저장하지 못했어요. {}", cloud::why(&e.code))),
