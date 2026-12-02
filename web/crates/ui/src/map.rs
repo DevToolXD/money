@@ -1,273 +1,137 @@
-//! 지도 탭: Mapbox 지도 (Mapbox 타일 이미지를 직접 깔아요, JS 라이브러리 없음). 토큰은 관리 탭에서 넣고 서버(meta/mapbox)에 저장돼요.
+//! 지도 탭: Mapbox GL (Standard 스타일, 3D 건물·조명). 토큰은 관리 탭에서 넣고 서버(meta/mapbox)에 저장돼요.
+//! Mapbox GL은 Mapbox가 JS로만 주는 라이브러리라 `app/vendor/`에 그대로 두고 (우리 코드가 아니에요), 부르는 쪽은 모두 러스트예요.
+//! CSP를 지키려고 blob 워커 대신 따로 둔 워커 파일을 쓰는 CSP 묶음(mapbox-gl-csp.js)을 써요. 지도 탭을 처음 열 때만 받아요.
 //! 위치 권한은 묻지 않아요 (처음엔 서울, 마지막으로 본 자리를 기억해요).
-//! 렉 없이: 끌기·핀치·두 번 톡 확대는 지도 덩어리 하나에 transform만 걸고, 손을 떼거나 많이 벗어날 때만 타일을 다시 깔아요.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 
+use js_sys::Reflect;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
 use crate::dom::{self, by_id};
 
-const TILE: f64 = 256.0;
-const MIN_Z: i32 = 3;
-const MAX_Z: i32 = 19;
-const PAD: f64 = 256.0; // 화면 밖으로 이만큼 더 깔아 둬서, 끌거나 줄일 때 빈칸이 안 보여요
+const LIB: &str = "app/vendor/mapbox-gl-csp.js?v=3.34.2";
+const WORKER: &str = "app/vendor/mapbox-gl-csp-worker.js?v=3.34.2";
+const CSS: &str = "app/vendor/mapbox-gl.css?v=3.34.2";
+const STYLE: &str = "mapbox://styles/mapbox/standard";
 
-#[derive(Default, Clone, Copy)]
-struct Tf {
-    tx: f64,
-    ty: f64,
-    s: f64,
-}
-#[derive(Default)]
-struct Gst {
-    ptrs: Vec<(i32, f64, f64)>,
-    base: Tf,
-    cur: Tf,
-    m0: (f64, f64),
-    d0: f64,
-    moved: bool,
-    last_tap: (f64, f64, f64),
-    t0: f64,
-}
 thread_local! {
-    static Z: Cell<i32> = const { Cell::new(12) };
-    static CENTER: Cell<(f64, f64)> = const { Cell::new((37.5665, 126.9780)) };
-    static ORIGIN: Cell<(f64, f64)> = const { Cell::new((0.0, 0.0)) };
-    static TILES: RefCell<HashMap<String, web_sys::HtmlElement>> = RefCell::new(HashMap::new());
-    static G: RefCell<Gst> = RefCell::new(Gst { base: Tf { s: 1.0, ..Tf::default() }, cur: Tf { s: 1.0, ..Tf::default() }, ..Gst::default() });
     static BOUND: Cell<bool> = const { Cell::new(false) };
-    static PENDING: Cell<bool> = const { Cell::new(false) };
+    /// 라이브러리를 받는 중이거나 받았어요
+    static LOADING: Cell<bool> = const { Cell::new(false) };
+    /// 띄운 지도 (mapboxgl.Map)
+    static MAP: RefCell<Option<JsValue>> = const { RefCell::new(None) };
     /// Mapbox 토큰 (세션마다 한 번만 읽어요)
     static KEY: RefCell<Option<String>> = const { RefCell::new(None) };
     static MANAGE_BOUND: Cell<bool> = const { Cell::new(false) };
 }
 
-const STYLE: &str = "streets-v12";
-/// Mapbox 타일 (256칸을 2배 그림으로 받아요)
-fn mapbox(z: i32, x: i64, y: i64, key: &str) -> String {
-    format!("https://api.mapbox.com/styles/v1/mapbox/{STYLE}/tiles/256/{z}/{x}/{y}@2x?access_token={key}")
+fn get(o: &JsValue, k: &str) -> JsValue {
+    Reflect::get(o, &JsValue::from_str(k)).unwrap_or(JsValue::UNDEFINED)
 }
-fn world(lat: f64, lon: f64, z: i32) -> (f64, f64) {
-    let n = TILE * 2f64.powi(z);
-    let s = lat.to_radians().clamp(-1.4844, 1.4844);
-    ((lon + 180.0) / 360.0 * n, (1.0 - (s.tan() + 1.0 / s.cos()).ln() / std::f64::consts::PI) / 2.0 * n)
+fn call(o: &JsValue, f: &str, args: &[JsValue]) -> JsValue {
+    let Ok(func) = get(o, f).dyn_into::<js_sys::Function>() else { return JsValue::UNDEFINED };
+    func.apply(o, &args.iter().cloned().collect::<js_sys::Array>()).unwrap_or(JsValue::UNDEFINED)
 }
-fn unworld(x: f64, y: f64, z: i32) -> (f64, f64) {
-    let n = TILE * 2f64.powi(z);
-    ((std::f64::consts::PI * (1.0 - 2.0 * y / n)).sinh().atan().to_degrees(), x / n * 360.0 - 180.0)
+fn gl() -> JsValue {
+    get(&js_sys::global(), "mapboxgl")
 }
-fn view() -> Option<web_sys::HtmlElement> {
-    by_id("map-view")
-}
-fn size(v: &web_sys::HtmlElement) -> (f64, f64) {
-    (v.client_width() as f64, v.client_height() as f64)
+fn arr(v: &[f64]) -> JsValue {
+    v.iter().map(|x| JsValue::from_f64(*x)).collect::<js_sys::Array>().into()
 }
 
-/// 지금 중심·확대에 맞춰 타일을 깔아요 (보이는 것과 둘레만 남기고 나머지는 지워요)
-fn render() {
-    PENDING.set(false);
-    let token = KEY.with(|k| k.borrow().clone()).unwrap_or_default();
+/// 마지막으로 본 자리 (위도, 경도, 확대, 기울기, 방향). 처음엔 서울 시청 쪽을 비스듬히 봐요
+fn last_view() -> (f64, f64, f64, f64, f64) {
+    let p: Vec<f64> = dom::store_get("map-last", "").split(',').filter_map(|x| x.parse().ok()).collect();
+    match p.as_slice() {
+        [la, lo, z, pi, b] => (la.clamp(-85.0, 85.0), *lo, z.clamp(1.0, 22.0), pi.clamp(0.0, 85.0), *b),
+        [la, lo, z] => (la.clamp(-85.0, 85.0), *lo, z.clamp(1.0, 22.0), 60.0, -17.0),
+        _ => (37.5665, 126.9780, 15.5, 60.0, -17.0),
+    }
+}
+
+fn show_empty(on: bool) {
     if let Some(e) = by_id("map-empty") {
-        e.set_hidden(!token.is_empty());
+        e.set_hidden(!on);
     }
-    if token.is_empty() {
-        return;
-    }
-    let (Some(v), Some(layer)) = (view(), by_id("map-tiles")) else { return };
-    let (w, h) = size(&v);
-    if w < 1.0 {
-        return;
-    }
-    let z = Z.get();
-    let (lat, lon) = CENTER.get();
-    let (cx, cy) = world(lat, lon, z);
-    let (ox, oy) = (cx - w / 2.0, cy - h / 2.0);
-    ORIGIN.set((ox, oy));
-    if let Some(wd) = by_id("map-world") {
-        let _ = wd.style().remove_property("transform");
-    }
-    G.with(|g| {
-        let mut g = g.borrow_mut();
-        g.cur = Tf { s: 1.0, ..Tf::default() };
-        g.base = g.cur;
-    });
-    let n = 2f64.powi(z) as i64;
-    let (x0, x1) = (((ox - PAD) / TILE).floor() as i64, ((ox + w + PAD) / TILE).floor() as i64);
-    let (y0, y1) = (((oy - PAD) / TILE).floor() as i64, ((oy + h + PAD) / TILE).floor() as i64);
-    TILES.with(|t| {
-        let mut t = t.borrow_mut();
-        let mut keep = Vec::new();
-        for ty in y0.max(0)..=y1.min(n - 1) {
-            for tx in x0..=x1 {
-                let wx = tx.rem_euclid(n);
-                let key = format!("{z}/{tx}/{ty}");
-                keep.push(key.clone());
-                let el = t.entry(key).or_insert_with(|| {
-                    let img: web_sys::HtmlElement = dom::doc().create_element("img").unwrap().unchecked_into();
-                    let _ = img.set_attribute("src", &mapbox(z, wx, ty, &token));
-                    let _ = img.set_attribute("alt", "");
-                    let _ = img.set_attribute("draggable", "false");
-                    let _ = img.set_attribute("decoding", "async");
-                    img.set_class_name("map-tile");
-                    let _ = layer.append_child(&img);
-                    img
-                });
-                let _ = el.style().set_property("transform", &format!("translate3d({}px,{}px,0)", tx as f64 * TILE - ox, ty as f64 * TILE - oy));
-            }
-        }
-        t.retain(|k, el| {
-            let ok = keep.contains(k);
-            if !ok {
-                el.remove();
-            }
-            ok
-        });
-    });
-    dom::store_set("map-last", &format!("{lat:.5},{lon:.5},{z}"));
-}
-fn schedule() {
-    if PENDING.replace(true) {
-        return;
-    }
-    let cb = Closure::once_into_js(render);
-    let _ = web_sys::window().map(|w| w.request_animation_frame(cb.unchecked_ref()));
-}
-fn apply(t: Tf) {
-    if let Some(wd) = by_id("map-world") {
-        let _ = wd.style().set_property("transform", &format!("translate3d({}px,{}px,0) scale({})", t.tx, t.ty, t.s));
-    }
-}
-fn mid_dist(g: &Gst) -> ((f64, f64), f64) {
-    match g.ptrs.as_slice() {
-        [a] => ((a.1, a.2), 0.0),
-        [a, b, ..] => (((a.1 + b.1) / 2.0, (a.2 + b.2) / 2.0), (a.1 - b.1).hypot(a.2 - b.2).max(1.0)),
-        _ => ((0.0, 0.0), 0.0),
-    }
-}
-fn rebase(g: &mut Gst) {
-    g.base = g.cur;
-    let (m, d) = mid_dist(g);
-    g.m0 = m;
-    g.d0 = d;
-}
-/// 지금 변환을 실제 중심·확대로 바꾸고 한 번만 새로 깔아요
-fn commit() {
-    let Some(v) = view() else { return };
-    let (w, h) = size(&v);
-    let t = G.with(|g| g.borrow().cur);
-    let z0 = Z.get();
-    let (ox, oy) = ORIGIN.get();
-    let (u, vv) = ((w / 2.0 - t.tx) / t.s, (h / 2.0 - t.ty) / t.s);
-    let z2 = ((z0 as f64 + t.s.log2()).round() as i32).clamp(MIN_Z, MAX_Z);
-    let f = 2f64.powi(z2 - z0);
-    let (la, lo) = unworld((ox + u) * f, (oy + vv) * f, z2);
-    Z.set(z2);
-    CENTER.set((la.clamp(-85.0, 85.0), lo));
-    render();
-}
-fn zoom_by(d: i32, fx: f64, fy: f64) {
-    let z = Z.get();
-    if !(MIN_Z..=MAX_Z).contains(&(z + d)) {
-        return;
-    }
-    let s = 2f64.powi(d);
-    G.with(|g| g.borrow_mut().cur = Tf { tx: fx - s * fx, ty: fy - s * fy, s });
-    commit();
-}
-fn local(e: &web_sys::PointerEvent) -> (f64, f64) {
-    view().map(|v| { let r = v.get_bounding_client_rect(); (e.client_x() as f64 - r.left(), e.client_y() as f64 - r.top()) }).unwrap_or((0.0, 0.0))
 }
 
-fn bind() {
-    let Some(v) = view() else { return };
-    dom::on(&v, "pointerdown", |e| {
-        let Some(p) = e.dyn_ref::<web_sys::PointerEvent>() else { return };
-        if let Some(v) = view() {
-            let _ = v.set_pointer_capture(p.pointer_id());
-        }
-        let (x, y) = local(p);
-        G.with(|g| {
-            let mut g = g.borrow_mut();
-            if g.ptrs.is_empty() {
-                g.moved = false;
-                g.t0 = js_sys::Date::now();
-            } else {
-                g.moved = true;
-            }
-            g.ptrs.retain(|q| q.0 != p.pointer_id());
-            g.ptrs.push((p.pointer_id(), x, y));
-            rebase(&mut g);
-        });
-    });
-    dom::on(&v, "pointermove", |e| {
-        let Some(p) = e.dyn_ref::<web_sys::PointerEvent>() else { return };
-        let (x, y) = local(p);
-        let far = G.with(|g| {
-            let mut g = g.borrow_mut();
-            let Some(q) = g.ptrs.iter_mut().find(|q| q.0 == p.pointer_id()) else { return false };
-            q.1 = x;
-            q.2 = y;
-            let (m, d) = mid_dist(&g);
-            let b = g.base;
-            let z = Z.get() as f64;
-            let s = (if g.ptrs.len() >= 2 && g.d0 > 0.0 { b.s * d / g.d0 } else { b.s }).clamp(2f64.powf(MIN_Z as f64 - 0.5 - z), 2f64.powf(MAX_Z as f64 + 0.5 - z));
-            let k = s / b.s;
-            let t = Tf { tx: m.0 - k * (g.m0.0 - b.tx), ty: m.1 - k * (g.m0.1 - b.ty), s };
-            if (m.0 - g.m0.0).abs() + (m.1 - g.m0.1).abs() > 6.0 || (s - b.s).abs() > 0.01 {
-                g.moved = true;
-            }
-            g.cur = t;
-            apply(t);
-            t.tx.abs() > PAD - 30.0 || t.ty.abs() > PAD - 30.0
-        });
-        if far {
-            commit();
-            G.with(|g| rebase(&mut g.borrow_mut()));
-        }
-    });
-    for ev in ["pointerup", "pointercancel"] {
-        dom::on(&v, ev, |e| {
-            let Some(p) = e.dyn_ref::<web_sys::PointerEvent>() else { return };
-            let (x, y) = local(p);
-            let (done, dbl) = G.with(|g| {
-                let mut g = g.borrow_mut();
-                g.ptrs.retain(|q| q.0 != p.pointer_id());
-                if !g.ptrs.is_empty() {
-                    rebase(&mut g);
-                    return (false, false);
-                }
-                let now = js_sys::Date::now();
-                let tap = !g.moved && now - g.t0 < 400.0;
-                let dbl = tap && now - g.last_tap.0 < 320.0 && (x - g.last_tap.1).abs() + (y - g.last_tap.2).abs() < 30.0;
-                g.last_tap = if tap { (now, x, y) } else { (0.0, 0.0, 0.0) };
-                (true, dbl)
-            });
-            if done {
-                if dbl {
-                    zoom_by(1, x, y);
-                } else {
-                    commit();
-                }
-            }
-        });
+/// 라이브러리(스크립트·CSS)를 한 번만 붙여요. 다 받으면 지도를 만들어요
+fn load_lib() {
+    if !gl().is_undefined() {
+        return make_map();
     }
-    dom::on(&v, "wheel", |e| {
-        e.prevent_default();
-        let d = e.dyn_ref::<web_sys::WheelEvent>().map(|w| w.delta_y()).unwrap_or(0.0);
-        let (w, h) = view().map(|v| size(&v)).unwrap_or((0.0, 0.0));
-        zoom_by(if d < 0.0 { 1 } else { -1 }, w / 2.0, h / 2.0);
-    });
-    for (id, d) in [("map-zin", 1), ("map-zout", -1)] {
-        if let Some(b) = by_id(id) {
-            dom::on(&b, "click", move |_| {
-                let (w, h) = view().map(|v| size(&v)).unwrap_or((0.0, 0.0));
-                zoom_by(d, w / 2.0, h / 2.0);
-            });
+    if LOADING.replace(true) {
+        return;
+    }
+    let d = dom::doc();
+    if let Ok(link) = d.create_element("link") {
+        let _ = link.set_attribute("rel", "stylesheet");
+        let _ = link.set_attribute("href", CSS);
+        if let Some(h) = d.head() {
+            let _ = h.append_child(&link);
         }
     }
+    let Ok(s) = d.create_element("script") else { return };
+    let _ = s.set_attribute("src", LIB);
+    dom::on(&s, "load", |_| make_map());
+    dom::on(&s, "error", |_| {
+        LOADING.set(false);
+        crate::shell::toast("지도를 불러오지 못했어요. 잠시 뒤 다시 열어 주세요");
+    });
+    if let Some(h) = d.head() {
+        let _ = h.append_child(&s);
+    }
+}
+
+/// 지도를 만들어요 (Standard 스타일은 3D 건물·나무·조명이 기본으로 들어 있어요)
+fn make_map() {
+    let token = KEY.with(|k| k.borrow().clone()).unwrap_or_default();
+    show_empty(token.is_empty());
+    if token.is_empty() || MAP.with(|m| m.borrow().is_some()) {
+        return;
+    }
+    let g = gl();
+    let Ok(ctor) = get(&g, "Map").dyn_into::<js_sys::Function>() else { return };
+    let _ = Reflect::set(&g, &"accessToken".into(), &JsValue::from_str(&token));
+    let _ = Reflect::set(&g, &"workerUrl".into(), &JsValue::from_str(WORKER));
+    let (la, lo, z, pitch, bearing) = last_view();
+    let opts = dom::obj(&[
+        ("container", JsValue::from_str("map-view")),
+        ("style", JsValue::from_str(STYLE)),
+        ("center", arr(&[lo, la])),
+        ("zoom", z.into()),
+        ("pitch", pitch.into()),
+        ("bearing", bearing.into()),
+        ("language", JsValue::from_str("ko")),
+        ("attributionControl", JsValue::FALSE),
+        ("projection", JsValue::from_str("globe")),
+    ]);
+    let Ok(m) = Reflect::construct(&ctor, &js_sys::Array::of1(&opts)) else {
+        return crate::shell::toast("이 기기에서는 지도를 그릴 수 없어요 (WebGL이 꺼져 있어요)");
+    };
+    let m: JsValue = m.into();
+    // 움직임이 끝나면 자리를 기억해요 (다음에 열 때 그 자리에서 시작)
+    let m2 = m.clone();
+    let on_end = Closure::<dyn FnMut()>::new(move || {
+        let c = call(&m2, "getCenter", &[]);
+        let n = |v: JsValue| v.as_f64().unwrap_or(0.0);
+        dom::store_set(
+            "map-last",
+            &format!(
+                "{:.5},{:.5},{:.2},{:.1},{:.1}",
+                n(get(&c, "lat")),
+                n(get(&c, "lng")),
+                n(call(&m2, "getZoom", &[])),
+                n(call(&m2, "getPitch", &[])),
+                n(call(&m2, "getBearing", &[]))
+            ),
+        );
+    })
+    .into_js_value();
+    call(&m, "on", &[JsValue::from_str("moveend"), on_end]);
+    MAP.with(|x| *x.borrow_mut() = Some(m));
 }
 
 /// Mapbox 토큰: 서버에서 읽어요 (없으면 빈 글)
@@ -306,11 +170,10 @@ pub fn bind_manage() {
                 match cloud::call("mapboxSet", &[JsValue::from_str(&k)]).await {
                     Ok(_) => {
                         KEY.with(|x| *x.borrow_mut() = Some(k));
-                        TILES.with(|t| {
-                            for (_, el) in t.borrow_mut().drain() {
-                                el.remove();
-                            }
-                        });
+                        // 이미 띄운 지도가 있으면 지우고, 다음에 열 때 새 토큰으로 다시 만들어요
+                        if let Some(m) = MAP.with(|m| m.borrow_mut().take()) {
+                            call(&m, "remove", &[]);
+                        }
                         crate::shell::toast("지도 토큰을 저장했어요");
                     }
                     Err(e) => crate::shell::toast(&format!("저장하지 못했어요. {}", cloud::why(&e.code))),
@@ -322,17 +185,18 @@ pub fn bind_manage() {
 
 /// 지도 탭을 열 때 (위치 권한은 묻지 않아요)
 pub fn open() {
-    if !BOUND.replace(true) {
-        let last = dom::store_get("map-last", "");
-        let p: Vec<f64> = last.split(',').filter_map(|x| x.parse().ok()).collect();
-        if p.len() == 3 {
-            CENTER.set((p[0], p[1]));
-            Z.set((p[2] as i32).clamp(MIN_Z, MAX_Z));
-        }
-        bind();
-    }
+    BOUND.set(true);
     wasm_bindgen_futures::spawn_local(async {
-        load_key(false).await;
-        schedule();
+        let token = load_key(false).await;
+        show_empty(token.is_empty());
+        if token.is_empty() {
+            return;
+        }
+        if let Some(m) = MAP.with(|m| m.borrow().clone()) {
+            // 숨어 있던 동안 크기가 바뀌었을 수 있어요
+            call(&m, "resize", &[]);
+            return;
+        }
+        load_lib();
     });
 }
