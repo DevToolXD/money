@@ -142,7 +142,8 @@ fn last_view() -> (f64, f64, f64, f64, f64) {
     match p.as_slice() {
         [la, lo, z, pi, b] => (la.clamp(-85.0, 85.0), *lo, z.clamp(1.0, 22.0), pi.clamp(0.0, 85.0), *b),
         [la, lo, z] => (la.clamp(-85.0, 85.0), *lo, z.clamp(1.0, 22.0), 60.0, -17.0),
-        _ => (37.5665, 126.9780, 15.5, 60.0, -17.0),
+        // 처음엔 한국 전체가 보이게 (프로빈스가 한눈에 보여요)
+        _ => (36.3, 127.8, 6.4, 0.0, 0.0),
     }
 }
 
@@ -181,18 +182,101 @@ fn load_lib() {
     }
 }
 
+/// 처음 보이는 글씨 층의 아이디 (새 층은 그 아래에 깔아요, 글씨가 위에 남게)
+fn first_label(m: &JsValue) -> JsValue {
+    let layers = get(&call(m, "getStyle", &[]), "layers");
+    js_sys::Array::from(&layers)
+        .iter()
+        .find(|l| get(l, "type").as_string().as_deref() == Some("symbol") && get(&get(l, "layout"), "text-field").is_truthy())
+        .map(|l| get(&l, "id"))
+        .unwrap_or(JsValue::UNDEFINED)
+}
+fn json(s: &str) -> JsValue {
+    js_sys::JSON::parse(s).unwrap_or(JsValue::NULL)
+}
+
+/// 프로빈스: 한국 시·군·구 250곳을 색칠한 땅 + 얇은 경계선, 시·도 17곳은 굵은 경계선과 큰 이름이에요. 확대하면 시·군·구 이름이 나와요.
+/// 눌러서 고르면 진하게 칠하고 이름 카드를 보여줘요.
+/// 땅 모양은 `app/data/districts-kr.json`(통계청 시·군·구 경계, mapshaper로 줄임, 이웃은 다른 색이 되게 색 번호 k를 미리 넣었어요)과
+/// `provinces-kr.json`(그 시·군·구를 시·도로 합친 경계)이에요
+async fn fetch_json(url: &str) -> Option<JsValue> {
+    let w = web_sys::window()?;
+    let r = wasm_bindgen_futures::JsFuture::from(w.fetch_with_str(url)).await.ok()?;
+    let p = r.unchecked_into::<web_sys::Response>().json().ok()?;
+    wasm_bindgen_futures::JsFuture::from(p).await.ok()
+}
+fn add_provinces(m: &JsValue) {
+    let m = m.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        let (Some(dist), Some(prov)) = (fetch_json("app/data/districts-kr.json?v=1").await, fetch_json("app/data/provinces-kr.json?v=2").await) else { return };
+        if MAP.with(|x| x.borrow().is_none()) || call(&m, "getSource", &[JsValue::from_str("dist")]).is_truthy() {
+            return;
+        }
+        for (id, data) in [("dist", dist), ("prov", prov)] {
+            call(&m, "addSource", &[JsValue::from_str(id), dom::obj(&[("type", JsValue::from_str("geojson")), ("data", data)])]);
+        }
+        let before = first_label(&m);
+        let color = json(r##"["match",["get","k"],0,"#ef9a9a",1,"#90caf9",2,"#a5d6a7",3,"#ffe082",4,"#ce93d8",5,"#ffcc80","#e0e0e0"]"##);
+        let add = |id: &str, ty: &str, src: &str, extra: &[(&str, JsValue)]| {
+            let mut kv = vec![("id", JsValue::from_str(id)), ("type", JsValue::from_str(ty)), ("source", JsValue::from_str(src))];
+            kv.extend(extra.iter().map(|(k, v)| (*k, v.clone())));
+            call(&m, "addLayer", &[dom::obj(&kv), before.clone()]);
+        };
+        let font = json(r#"["DIN Pro Medium","Arial Unicode MS Regular"]"#);
+        let halo = |c: &str| dom::obj(&[("text-color", JsValue::from_str("#1f2937")), ("text-halo-color", JsValue::from_str(c)), ("text-halo-width", 1.5.into())]);
+        add("dist-fill", "fill", "dist", &[("paint", dom::obj(&[("fill-color", color), ("fill-opacity", json(r#"["interpolate",["linear"],["zoom"],6,0.5,13,0.28]"#))]))]);
+        add("dist-sel", "fill", "dist", &[("filter", json(r#"["==",["get","c"],""]"#)), ("paint", dom::obj(&[("fill-color", JsValue::from_str("#0a7cff")), ("fill-opacity", 0.38.into())]))]);
+        add("dist-line", "line", "dist", &[("paint", dom::obj(&[("line-color", JsValue::from_str("#6b7686")), ("line-width", json(r#"["interpolate",["linear"],["zoom"],6,0.4,12,1.4]"#)), ("line-opacity", 0.75.into())]))]);
+        add("prov-line", "line", "prov", &[("paint", dom::obj(&[("line-color", JsValue::from_str("#3b4656")), ("line-width", json(r#"["interpolate",["linear"],["zoom"],5,1.2,12,3]"#)), ("line-opacity", 0.9.into())]))]);
+        add(
+            "dist-label",
+            "symbol",
+            "dist",
+            &[
+                ("minzoom", 8.6.into()),
+                ("layout", dom::obj(&[("text-field", json(r#"["get","n"]"#)), ("text-font", font.clone()), ("text-size", json(r#"["interpolate",["linear"],["zoom"],8.6,10,13,15]"#))])),
+                ("paint", halo("rgba(255,255,255,0.9)")),
+            ],
+        );
+        add(
+            "prov-label",
+            "symbol",
+            "prov",
+            &[
+                ("maxzoom", 8.6.into()),
+                ("layout", dom::obj(&[("text-field", json(r#"["get","n"]"#)), ("text-font", font), ("text-size", json(r#"["interpolate",["linear"],["zoom"],5,11,8.6,16]"#))])),
+                ("paint", halo("rgba(255,255,255,0.9)")),
+            ],
+        );
+        // 땅을 누르면 그 시·군·구를 고르고, 빈 곳을 누르면 풀어요
+        let m2 = m.clone();
+        let on_click = Closure::<dyn FnMut(JsValue)>::new(move |e: JsValue| {
+            let hits = call(&m2, "queryRenderedFeatures", &[get(&e, "point"), dom::obj(&[("layers", json(r#"["dist-fill"]"#))])]);
+            let pr = js_sys::Array::from(&hits).iter().next().map(|f| get(&f, "properties"));
+            let g = |k: &str| pr.as_ref().and_then(|p| get(p, k).as_string()).unwrap_or_default();
+            select_province(&m2, &g("c"), &g("p"), &g("n"));
+        })
+        .into_js_value();
+        call(&m, "on", &[JsValue::from_str("click"), on_click]);
+    });
+}
+/// 시·군·구 고르기 (코드가 빈 글이면 풀기): 진하게 칠하고 "시·도 이름" 카드를 보여줘요
+fn select_province(m: &JsValue, code: &str, prov: &str, name: &str) {
+    let q = js_sys::JSON::stringify(&JsValue::from_str(code)).ok().and_then(|s| s.as_string()).unwrap_or_else(|| "\"\"".into());
+    call(m, "setFilter", &[JsValue::from_str("dist-sel"), json(&format!(r#"["==",["get","c"],{q}]"#))]);
+    dom::set_text("map-prov-p", prov);
+    dom::set_text("map-prov-n", name);
+    if let Some(card) = by_id("map-prov") {
+        card.set_hidden(code.is_empty());
+    }
+}
+
 /// 3D 건물: Streets 스타일의 건물 자료(composite 소스의 building 층)에 높이를 줘서 세워요. 글씨 아래에 깔아요
 fn add_buildings(m: &JsValue) {
     if call(m, "getSource", &[JsValue::from_str("composite")]).is_falsy() || call(m, "getLayer", &[JsValue::from_str("b3d")]).is_truthy() {
         return;
     }
-    // 첫 글씨 층 (그 아래에 넣어요)
-    let layers = get(&call(m, "getStyle", &[]), "layers");
-    let before = js_sys::Array::from(&layers)
-        .iter()
-        .find(|l| get(l, "type").as_string().as_deref() == Some("symbol") && get(&get(l, "layout"), "text-field").is_truthy())
-        .map(|l| get(&l, "id"))
-        .unwrap_or(JsValue::UNDEFINED);
+    let before = first_label(m);
     let zoom_in = |key: &str| -> JsValue {
         js_sys::JSON::parse(&format!(r#"["interpolate",["linear"],["zoom"],15,0,15.05,["get","{key}"]]"#)).unwrap_or(JsValue::NULL)
     };
@@ -269,6 +353,7 @@ fn make_map() {
         call(&m3, "resize", &[]);
         hide_driving(&m3);
         add_buildings(&m3);
+        add_provinces(&m3);
         // 전에 위치를 켜 뒀으면 (이미 허락했으니 묻지 않아요) 다시 켜요
         if dom::store_get("map-loc", "") == "1" {
             locate(false);

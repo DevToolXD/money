@@ -34,6 +34,15 @@ const open = async (b, status) => {
   // 그림판 가운데가 검은색이 아니에요 (바탕색이 그려졌어요)
   const shot = await p.screenshot({ path: path.join(__dirname, 'shots', 'map.png'), clip: { x: 20, y: 300, width: 40, height: 40 } });
   ok('검은 화면이 아니에요', await p.evaluate(async (b64) => { const i = new Image(); i.src = 'data:image/png;base64,' + b64; await i.decode(); const c = document.createElement('canvas'); c.width = 4; c.height = 4; const x = c.getContext('2d'); x.drawImage(i, 0, 0, 4, 4); const d = x.getImageData(1, 1, 1, 1).data; return d[0] + d[1] + d[2] > 200; }, shot.toString('base64')));
+  // 프로빈스: 처음엔 한국 전체가 보이고, 땅을 누르면 이름 카드가 떠요 (웹 메르카토르로 화면 좌표를 셈해요)
+  const px = (lon, lat) => { const W = 512 * 2 ** 6.4, f = (lo, la) => [(lo + 180) / 360 * W, (1 - Math.log(Math.tan(la * Math.PI / 180) + 1 / Math.cos(la * Math.PI / 180)) / Math.PI) / 2 * W]; const [cx, cy] = f(127.8, 36.3), [x, y] = f(lon, lat); return [195 + x - cx, 422 + y - cy]; };
+  const [gx, gy] = px(127.7, 36.8); // 충청북도 쪽 (시·군·구)
+  await p.mouse.click(gx, gy); await p.waitForTimeout(800);
+  ok('프로빈스를 누르면 이름 카드', !(await p.isHidden('#map-prov')) && ((await p.textContent('#map-prov')) || '').includes('충청북도') && ((await p.textContent('#map-prov-n')) || '').length > 1);
+  ok('시·군·구는 250곳으로 나뉘어요', await p.evaluate(async () => (await (await fetch('app/data/districts-kr.json')).json()).features.length) === 250);
+  const [sx, sy] = px(126.3, 35.5); // 서해 바다
+  await p.mouse.click(sx, sy); await p.waitForTimeout(600);
+  ok('바다를 누르면 카드가 사라져요', await p.isHidden('#map-prov'));
   ok('내 위치 버튼이 있어요', await p.isVisible('#map-loc'));
   ok('처음엔 위치 점이 없어요 (권한을 안 물어요)', (await p.evaluate(() => document.querySelectorAll('.map-me').length)) === 0);
   await p.click('#map-loc'); await p.waitForTimeout(2500);

@@ -2410,6 +2410,11 @@ button:active, .row:active, .chat-row:active, .sns-p:active, .rk-row:active, .rk
 .map-ctl .glass-btn { width: 44px; height: 44px; padding: 0; display: grid; place-items: center; }
 .map-ctl .glass-btn svg { width: 22px; height: 22px; }
 .map-ctl .glass-btn.on { color: #0a7cff; }
+/* 고른 프로빈스 이름 카드 (탭 바 위) */
+.map-prov { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(var(--bar-h) + env(safe-area-inset-bottom, 0px) + 28px); width: auto; height: auto; padding: 12px 22px; border-radius: 22px; font-size: 18px; color: var(--text-primary, #111); }
+.map-prov[hidden] { display: none; }
+.map-prov { display: grid; justify-items: center; gap: 2px; }
+.map-prov small { font-size: 13px; opacity: .65; }
 /* 내 위치: 파란 점 + 퍼지는 고리 */
 .map-me { width: 20px; height: 20px; border-radius: 50%; background: #0a7cff; border: 3px solid #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, .35); position: relative; }
 .map-me::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; background: rgba(10, 124, 255, .35); animation: map-me-pulse 2s ease-out infinite; }
