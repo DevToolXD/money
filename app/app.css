@@ -2419,6 +2419,12 @@ button:active, .row:active, .chat-row:active, .sns-p:active, .rk-row:active, .rk
 .map-prov small { font-size: 13px; opacity: .65; }
 .map-prov small, .map-prov b { white-space: nowrap; max-width: calc(100vw - 76px); overflow: hidden; text-overflow: ellipsis; }
 /* 내 위치: 파란 점 + 퍼지는 고리 */
+.map-prov-x { font-size: 14px; font-weight: 600; opacity: .8; white-space: nowrap; max-width: calc(100vw - 76px); overflow: hidden; text-overflow: ellipsis; }
+.map-prov-x[hidden], .map-act[hidden] { display: none; }
+.map-act { margin-top: 8px; min-width: 200px; height: 42px; padding: 0 20px; border-radius: 999px; background: #0a7cff; color: #fff; font-size: 16px; font-weight: 700; transition: transform .2s var(--ease), opacity .2s; }
+.map-act.sell { background: #111; }
+.map-act:active:not(:disabled) { transform: scale(.96); }
+.map-act:disabled { background: rgba(120, 120, 128, .2); color: rgba(60, 60, 67, .6); }
 .map-me { width: 20px; height: 20px; border-radius: 50%; background: #0a7cff; border: 3px solid #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, .35); position: relative; }
 .map-me::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; background: rgba(10, 124, 255, .35); animation: map-me-pulse 2s ease-out infinite; }
 @keyframes map-me-pulse { from { transform: scale(1); opacity: .9; } to { transform: scale(3); opacity: 0; } }

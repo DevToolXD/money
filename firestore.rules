@@ -90,11 +90,15 @@ service cloud.firestore {
     function msgPath(cid, mid) { return /databases/$(database)/documents/chats/$(cid)/messages/$(mid); }
     function companyPath(uid) { return /databases/$(database)/documents/companies/$(uid); }
     function jobPath(uid) { return /databases/$(database)/documents/jobs/$(uid); }
-    // ----- 땅: 문서 이름은 칸 번호 "q_r". lv 0(빈 땅)~4(호텔), pot은 모인 통행료 -----
+    // ----- 땅: 지도 탭의 구역 칸 (위도 0.0017° x 경도 0.0021°, 약 190m). 문서 이름은 "줄_칸" (i = floor(위도/0.0017), j = floor(경도/0.0021)) -----
+    // 값은 땅 넓이(㎡, 바다를 뺀 넓이)를 100으로 나눠 올림한 멸공이에요. 넓이는 앱이 경계에서 재고, 서버는 그 칸이 될 수 있는 넓이(위도로 정해지는 온 칸 넓이)의 2%~101% 안인지 봐요.
+    // 팔면 산 값의 절반(back)이 돌아와요
     function landPath(id) { return /databases/$(database)/documents/lands/$(id); }
-    function buildCost(lv) { return lv == 1 ? 20 : (lv == 2 ? 40 : (lv == 3 ? 80 : 160)); }
-    function tollOf(lv) { return lv == 0 ? 1 : (lv == 1 ? 2 : (lv == 2 ? 4 : (lv == 3 ? 8 : 16))); }
-    function refundOf(lv) { return lv == 0 ? 5 : (lv == 1 ? 15 : (lv == 2 ? 35 : (lv == 3 ? 75 : 155))); }
+    // 온 칸 넓이(㎡): 칸 가운데 위도의 cos를 테일러 급수로 셈해요 (규칙에는 cos가 없어요)
+    function cellArea(i) {
+      let r = (i + 0.5) * 0.0017 * 0.017453292519943295;
+      return 0.0017 * 110950.0 * 0.0021 * 111320.0 * (1.0 - r * r / 2.0 + r * r * r * r / 24.0);
+    }
     function landOp(kind, id) {
       return getAfter(walletPath(request.auth.uid)).data.op.kind == kind
         && getAfter(walletPath(request.auth.uid)).data.op.cid == id
@@ -104,37 +108,28 @@ service cloud.firestore {
       allow get: if signedIn();
       allow list: if signedIn() && request.query.limit <= 300;
       allow create: if signedIn()
-        && id.matches('^-?[0-9]{1,8}_-?[0-9]{1,8}$')
-        && request.resource.data.keys().hasOnly(['owner', 'name', 'lv', 'pot', 'q', 'r', 'ch', 'at'])
+        && id.matches('^[0-9]{5}_[0-9]{5}$')
+        && request.resource.data.keys().hasOnly(['owner', 'name', 'i', 'j', 'blk', 'area', 'price', 'back', 'at'])
         && request.resource.data.owner == request.auth.uid
-        && request.resource.data.lv == 0 && request.resource.data.pot == 0
-        && request.resource.data.q is int && request.resource.data.r is int
-        && id == string(request.resource.data.q) + '_' + string(request.resource.data.r)
-        && request.resource.data.ch is string && request.resource.data.ch.size() <= 20
-        && request.resource.data.name is string && request.resource.data.name.size() <= 12
+        && request.resource.data.i is int && request.resource.data.j is int
+        // 한국 둘레 (북위 33~38.7, 동경 124~132)
+        && request.resource.data.i >= 19411 && request.resource.data.i <= 22764
+        && request.resource.data.j >= 59047 && request.resource.data.j <= 62857
+        && id == string(request.resource.data.i) + '_' + string(request.resource.data.j)
+        // 16×16칸 묶음 번호 (보이는 곳의 땅만 찾으려고요)
+        && request.resource.data.blk == math.floor(request.resource.data.i / 16) * 10000 + math.floor(request.resource.data.j / 16)
+        && request.resource.data.area is int
+        && request.resource.data.area >= cellArea(request.resource.data.i) * 0.02
+        && request.resource.data.area <= cellArea(request.resource.data.i) * 1.01
+        && request.resource.data.price is int
+        && request.resource.data.price * 100 >= request.resource.data.area
+        && (request.resource.data.price - 1) * 100 < request.resource.data.area
+        && request.resource.data.back is int
+        && request.resource.data.back * 2 <= request.resource.data.price
+        && request.resource.data.back * 2 >= request.resource.data.price - 1
+        && request.resource.data.name is string && request.resource.data.name.size() <= 30
         && request.resource.data.at == request.time
         && landOp('land', id);
-      allow update: if signedIn() && (
-        // 이름 바꾸기: 주인만
-        (resource.data.owner == request.auth.uid
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
-          && request.resource.data.name is string && request.resource.data.name.size() <= 12)
-        // 건물 올리기: 주인만, 한 단계씩 4까지
-        || (resource.data.owner == request.auth.uid
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lv'])
-          && request.resource.data.lv == resource.data.lv + 1 && request.resource.data.lv <= 4
-          && landOp('build', id))
-        // 통행료 내기: 남이, 정해진 값만큼만 모인 돈을 늘려요
-        || (resource.data.owner != request.auth.uid
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pot'])
-          && request.resource.data.pot == resource.data.pot + tollOf(resource.data.lv)
-          && landOp('toll', id))
-        // 통행료 받기: 주인이 모인 돈을 비워요
-        || (resource.data.owner == request.auth.uid
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pot'])
-          && request.resource.data.pot == 0 && resource.data.pot > 0
-          && landOp('rent', id))
-      );
       allow delete: if signedIn() && resource.data.owner == request.auth.uid && landOp('sell', id);
     }
     // 도박장 하루 이득 상한: casino/{uid}에 오늘(UTC 날짜 번호) 번 돈-잃은 돈을 적고, 10만을 넘으면 못 따요 (결과는 앱이 정하는 거라 서버는 이것으로 피해를 막아요)
@@ -1113,46 +1108,22 @@ service cloud.firestore {
         && request.resource.data.bal >= 0
         && request.resource.data.op.cid is string
         && (
-          // ----- 땅 (현실 지도의 육각형 칸). 모든 값은 같은 묶음의 땅 문서와 맞아야 해요 -----
-          // 땅 사기: 주인 없는 칸을 10 토큰에
+          // ----- 땅 (지도 탭의 구역 칸). 모든 값은 같은 묶음의 땅 문서와 맞아야 해요 -----
+          // 땅 사기: 주인 없는 칸을, 같은 묶음에서 만든 땅 문서의 값(넓이로 정해져요)만큼
           (request.resource.data.op.kind == 'land'
             && request.resource.data.rate == resource.data.rate
             && request.resource.data.t == resource.data.t
             && !exists(landPath(request.resource.data.op.cid))
             && getAfter(landPath(request.resource.data.op.cid)).data.owner == request.auth.uid
-            && request.resource.data.bal == resource.data.bal - 10)
+            && request.resource.data.bal == resource.data.bal - getAfter(landPath(request.resource.data.op.cid)).data.price)
           ||
-          // 건물 올리기: 내 땅의 단계가 하나 오르고, 그 단계 값만큼 빠져요
-          (request.resource.data.op.kind == 'build'
-            && request.resource.data.rate == resource.data.rate
-            && request.resource.data.t == resource.data.t
-            && get(landPath(request.resource.data.op.cid)).data.owner == request.auth.uid
-            && getAfter(landPath(request.resource.data.op.cid)).data.lv == get(landPath(request.resource.data.op.cid)).data.lv + 1
-            && request.resource.data.bal == resource.data.bal - buildCost(getAfter(landPath(request.resource.data.op.cid)).data.lv))
-          ||
-          // 통행료: 남의 땅을 지나면 그 땅의 단계에 맞는 값이 내 지갑에서 그 땅의 모인 돈으로 가요
-          (request.resource.data.op.kind == 'toll'
-            && request.resource.data.rate == resource.data.rate
-            && request.resource.data.t == resource.data.t
-            && get(landPath(request.resource.data.op.cid)).data.owner != request.auth.uid
-            && getAfter(landPath(request.resource.data.op.cid)).data.pot == get(landPath(request.resource.data.op.cid)).data.pot + tollOf(get(landPath(request.resource.data.op.cid)).data.lv)
-            && request.resource.data.bal == resource.data.bal - tollOf(get(landPath(request.resource.data.op.cid)).data.lv))
-          ||
-          // 통행료 받기: 내 땅에 모인 돈을 지갑으로, 땅의 모인 돈은 0으로
-          (request.resource.data.op.kind == 'rent'
-            && request.resource.data.rate == resource.data.rate
-            && request.resource.data.t == resource.data.t
-            && get(landPath(request.resource.data.op.cid)).data.owner == request.auth.uid
-            && getAfter(landPath(request.resource.data.op.cid)).data.pot == 0
-            && request.resource.data.bal == resource.data.bal + get(landPath(request.resource.data.op.cid)).data.pot)
-          ||
-          // 땅 팔기: 내 땅이 사라지고, 들인 값의 절반과 모인 돈이 돌아와요
+          // 땅 팔기: 내 땅이 사라지고, 산 값의 절반(back)이 돌아와요
           (request.resource.data.op.kind == 'sell'
             && request.resource.data.rate == resource.data.rate
             && request.resource.data.t == resource.data.t
             && get(landPath(request.resource.data.op.cid)).data.owner == request.auth.uid
             && !existsAfter(landPath(request.resource.data.op.cid))
-            && request.resource.data.bal == resource.data.bal + refundOf(get(landPath(request.resource.data.op.cid)).data.lv) + get(landPath(request.resource.data.op.cid)).data.pot)
+            && request.resource.data.bal == resource.data.bal + get(landPath(request.resource.data.op.cid)).data.back)
         );
 
       // 관리자 토큰 지급: 인증토큰이 맞을 때만, 대상 지갑에 지급한 만큼만 늘어요 (이자 시계와 등급은 그대로예요)

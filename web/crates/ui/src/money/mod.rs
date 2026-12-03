@@ -105,6 +105,7 @@ fn ic(k: &str) -> Option<&'static str> {
         "book" => r#"<path d="M5 4.500h10a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3zM8 17h10"/>"#,
         "ticket" => r#"<path d="M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4zM14 6v12"/>"#,
         "bag" => r#"<path d="M5 8h14l-1 12H6zM9 8V6.500a3 3 0 0 1 6 0V8"/>"#,
+        "land" => r#"<path d="M12 21s-6.500-5.600-6.500-11a6.500 6.500 0 0 1 13 0c0 5.400-6.500 11-6.500 11z"/><circle cx="12" cy="10" r="2.400"/>"#,
         "percent" => r#"<circle cx="12" cy="12" r="8.500"/><path d="M15.500 8.500l-7 7M9 9.500h.01M15 14.500h.01"/>"#,
         _ => return None,
     })
@@ -121,6 +122,7 @@ fn cat_color(c: &str) -> &'static str {
         "쇼핑" => "#ffdbe6",
         "입금" | "송금" => "#ffe0e0",
         "은행" => "#d6f1e6",
+        "땅" => "#e2efd9",
         _ => "#eceff3",
     }
 }

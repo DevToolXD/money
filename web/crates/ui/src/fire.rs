@@ -1506,6 +1506,46 @@ async fn presence_list() -> R {
     Ok(out.into())
 }
 
+/* ---------- 땅 (지도 탭의 구역 칸) ---------- */
+/// 땅 사기: 땅 문서를 만들고 지갑에서 값만큼 빼요 (한 묶음, firestore.rules의 lands·'land') (id = "줄_칸", 돌려받는 값은 산 값의 절반 내림)
+async fn land_buy(id: String, area: f64, price: f64, name: String) -> R {
+    let uid = uid_of()?;
+    let mut ij = id.split('_').map(|x| x.parse::<f64>().unwrap_or(0.0));
+    let (i, j) = (ij.next().unwrap_or(0.0), ij.next().unwrap_or(0.0));
+    let back = (price / 2.0).floor();
+    let b = batch();
+    m(&b, "set", &[d(&["lands", &id]), o(&[("owner", s(&uid)), ("name", s(&name)), ("i", n(i)), ("j", n(j)), ("blk", n((i / 16.0).floor() * 10000.0 + (j / 16.0).floor())), ("area", n(area)), ("price", n(price)), ("back", n(back)), ("at", ts())])])?;
+    m(&b, "update", &[wallet_ref()?, o(&[("bal", inc(-price)), ("wt", ts()), ("op", o(&[("kind", s("land")), ("cid", s(&id))]))])])?;
+    rethrow(commit(&b).await)?;
+    Ok(JsValue::UNDEFINED)
+}
+/// 땅 팔기: 땅 문서를 지우고 산 값의 절반(back)을 돌려받아요 (돌려받는 값은 서버의 땅 문서에서 읽어요)
+async fn land_sell(id: String) -> R {
+    let sn = rethrow(get_doc(d(&["lands", &id])).await)?;
+    if !exists(&sn) {
+        return Err(o(&[("code", s("not-found")), ("message", s("이미 팔린 땅이에요"))]));
+    }
+    let back = num(&get(&data(&sn), "back"));
+    let b = batch();
+    m(&b, "delete", &[d(&["lands", &id])])?;
+    m(&b, "update", &[wallet_ref()?, o(&[("bal", inc(back)), ("wt", ts()), ("op", o(&[("kind", s("sell")), ("cid", s(&id))]))])])?;
+    rethrow(commit(&b).await)?;
+    Ok(n(back))
+}
+/// 보이는 줄(i0~i1) 안의 땅들 (300개까지)
+/// 보이는 곳의 땅: 16×16칸 묶음 번호(blk) 30개까지 한 번에 찾아요
+async fn land_list(blks: JsValue) -> R {
+    let snap = rethrow(get_docs(q(c(&["lands"]), vec![w(s("blk"), "in", blks), lim(300.0)])).await)?;
+    Ok(docs(&snap)
+        .iter()
+        .map(|dd| {
+            let x = data(dd);
+            o(&[("id", get(dd, "id")), ("i", get(&x, "i")), ("j", get(&x, "j")), ("owner", get(&x, "owner")), ("name", get(&x, "name")), ("area", get(&x, "area")), ("price", get(&x, "price")), ("back", get(&x, "back"))])
+        })
+        .collect::<js_sys::Array>()
+        .into())
+}
+
 /* ---------- 공모전 ---------- */
 async fn contest_list() -> R {
     let snap = rethrow(get_docs(q(c(&["contests"]), vec![order("at", Some("desc")), lim(20.0)])).await)?;
@@ -2084,6 +2124,9 @@ fn build() -> js_sys::Object {
     am!(api, "contestEnter", |a| contest_enter(sa(&a[0]), sa(&a[1])).await);
     am!(api, "contestVote", |a| contest_vote(sa(&a[0]), sa(&a[1]), opt_s(&a[2])).await);
     am!(api, "decoSet", |a| deco_set(a[0].clone()).await);
+    am!(api, "landBuy", |a| land_buy(sa(&a[0]), num(&a[1]), num(&a[2]), sa(&a[3])).await);
+    am!(api, "landSell", |a| land_sell(sa(&a[0])).await);
+    am!(api, "landList", |a| land_list(a[0].clone()).await);
     am!(api, "giphyGet", |_a| {
         let sn = get_doc(d(&["meta", "giphy"])).await?;
         Ok(if exists(&sn) { get(&data(&sn), "key") } else { s("") })

@@ -1,7 +1,7 @@
 //! 지도 탭: Mapbox GL (Streets 스타일 + 3D 건물). Standard 스타일(그림자·조명·3D 나무·랜드마크 모형)은 폰에서 너무 버벅여서 가벼운 Streets에 건물 높이만 세워요. 토큰은 관리 탭에서 넣고 서버(meta/mapbox)에 저장돼요.
 //! Mapbox GL은 Mapbox가 JS로만 주는 라이브러리라 `app/vendor/`에 그대로 두고 (우리 코드가 아니에요), 부르는 쪽은 모두 러스트예요.
 //! CSP를 지키려고 blob 워커 대신 따로 둔 워커 파일을 쓰는 CSP 묶음(mapbox-gl-csp.js)을 써요. 지도 탭을 처음 열 때만 받아요.
-//! 위치 권한은 묻지 않아요 (처음엔 서울, 마지막으로 본 자리를 기억해요).
+//! 위치 권한은 내 위치 단추를 눌러야 물어요 (처음엔 한국 전체, 마지막으로 본 자리를 기억해요). 땅은 지금 서 있는 구역 칸만 사고팔아요 (아래 땅 사고팔기).
 
 use std::cell::{Cell, RefCell};
 
@@ -80,6 +80,12 @@ fn locate(center: bool) {
     let ok = Closure::<dyn FnMut(JsValue)>::new(move |pos: JsValue| {
         let c = get(&pos, "coords");
         let (la, lo) = (get(&c, "latitude").as_f64().unwrap_or(0.0), get(&c, "longitude").as_f64().unwrap_or(0.0));
+        let acc = get(&c, "accuracy").as_f64().unwrap_or(9999.0);
+        let moved = POS.get().map(|(a, b, x)| cell_of(a, b) != cell_of(la, lo) || (x > MAX_ACC) != (acc > MAX_ACC)).unwrap_or(true);
+        POS.set(Some((la, lo, acc)));
+        if moved {
+            paint_land();
+        }
         let Some(m) = MAP.with(|m| m.borrow().clone()) else { return };
         let me = ME.with(|x| x.borrow().clone());
         match me {
@@ -106,6 +112,8 @@ fn locate(center: bool) {
     .into_js_value();
     let err = Closure::<dyn FnMut(JsValue)>::new(move |_e: JsValue| {
         WATCH.set(None);
+        POS.set(None);
+        paint_land();
         set_loc_btn(false);
         dom::store_set("map-loc", "");
         crate::shell::toast("내 위치를 가져오지 못했어요. 휴대폰 설정에서 이 사이트의 위치 권한을 허용해 주세요");
@@ -209,7 +217,7 @@ fn add_provinces(m: &JsValue) {
     let m = m.clone();
     wasm_bindgen_futures::spawn_local(async move {
         let (Some(dong), Some(border), Some(label)) = (
-            fetch_json("app/data/dongs-kr.json?v=1").await,
+            fetch_json("app/data/dongs-kr.json?v=2").await,
             fetch_json("app/data/borders-kr.json?v=1").await,
             fetch_json("app/data/labels-kr.json?v=1").await,
         ) else {
@@ -218,7 +226,8 @@ fn add_provinces(m: &JsValue) {
         if MAP.with(|x| x.borrow().is_none()) || call(&m, "getSource", &[JsValue::from_str("dong")]).is_truthy() {
             return;
         }
-        for (id, data) in [("dong", dong), ("border", border), ("plabel", label), ("grid", empty_fc()), ("cellsel", empty_fc())] {
+        cache_dongs(&dong);
+        for (id, data) in [("dong", dong), ("border", border), ("plabel", label), ("grid", empty_fc()), ("cellsel", empty_fc()), ("owned", empty_fc())] {
             call(&m, "addSource", &[JsValue::from_str(id), dom::obj(&[("type", JsValue::from_str("geojson")), ("data", data)])]);
         }
         let before = first_label(&m);
@@ -255,12 +264,16 @@ fn add_provinces(m: &JsValue) {
         add("dong-line", "line", "dong", &[("minzoom", DONG_Z.into()), ("paint", line(r#"["interpolate",["linear"],["zoom"],8.5,0.3,13,1]"#, 0.75))]);
         add("dist-line", "line", "border", &[("filter", json(r#"["==",["get","l"],"d"]"#)), ("minzoom", 6.5.into()), ("paint", line(r#"["interpolate",["linear"],["zoom"],6.5,0.5,12,1.6]"#, 0.9))]);
         add("prov-line", "line", "border", &[("filter", json(r#"["==",["get","l"],"p"]"#)), ("paint", line(r#"["interpolate",["linear"],["zoom"],5,1,12,2.6]"#, 1.0))]);
+        // 주인 있는 땅: 내 땅은 파랗게, 남의 땅은 옅은 회색으로 칠하고 가까이 가면 주인 이름이 보여요
+        add("owned-fill", "fill", "owned", &[("paint", dom::obj(&[("fill-color", json(r##"["case",["get","me"],"#0a7cff","#000"]"##)), ("fill-opacity", json(r#"["case",["get","me"],0.26,0.12]"#))]))]);
+        add("owned-line", "line", "owned", &[("paint", dom::obj(&[("line-color", json(r##"["case",["get","me"],"#0a7cff","#000"]"##)), ("line-width", 1.2.into()), ("line-opacity", 0.8.into())]))]);
         add("cell-sel", "fill", "cellsel", &[("paint", dom::obj(&[("fill-color", s("#000")), ("fill-opacity", 0.22.into())]))]);
         add("cell-sel-line", "line", "cellsel", &[("paint", line("2", 1.0))]);
         add("dong-sel-line", "line", "dong", &[("filter", json(r#"["==",["get","c"],""]"#)), ("paint", line(r#"["interpolate",["linear"],["zoom"],6,1.5,13,3]"#, 1.0))]);
         add("prov-label", "symbol", "plabel", &[("filter", json(r#"["==",["get","l"],"p"]"#)), ("maxzoom", 8.6.into()), ("layout", text(r#"["interpolate",["linear"],["zoom"],5,11,8.6,15]"#)), ("paint", ink())]);
         add("dist-label", "symbol", "plabel", &[("filter", json(r#"["==",["get","l"],"d"]"#)), ("minzoom", 8.6.into()), ("maxzoom", 11.6.into()), ("layout", text(r#"["interpolate",["linear"],["zoom"],8.6,10,11.6,14]"#)), ("paint", ink())]);
         add("dong-label", "symbol", "dong", &[("minzoom", 11.6.into()), ("layout", text(r#"["interpolate",["linear"],["zoom"],11.6,10,15,14]"#)), ("paint", ink())]);
+        add("owned-label", "symbol", "owned", &[("minzoom", 15.0.into()), ("layout", text("12")), ("paint", ink())]);
         // 땅을 누르면 그 읍·면·동을 고르고, 빈 곳을 누르면 풀어요
         let m2 = m.clone();
         let on_click = Closure::<dyn FnMut(JsValue)>::new(move |e: JsValue| {
@@ -277,8 +290,10 @@ fn add_provinces(m: &JsValue) {
                 set_data(&m2, "cellsel", &cell_fc(i, j));
                 select_province(&m2, "", "", "");
                 show_card(&format!("{} {} {}", g("p"), g("d"), g("n")), &cell_name(i, j));
+                pick_cell(i, j);
             } else {
                 set_data(&m2, "cellsel", &empty_fc());
+                pick_none();
                 select_province(&m2, &code, &format!("{} {}", g("p"), g("d")), &g("n"));
             }
         })
@@ -286,9 +301,14 @@ fn add_provinces(m: &JsValue) {
         call(&m, "on", &[JsValue::from_str("click"), on_click]);
         // 움직임이 끝날 때마다 보이는 곳의 격자만 새로 만들어요
         let m4 = m.clone();
-        let on_move = Closure::<dyn FnMut()>::new(move || draw_grid(&m4)).into_js_value();
+        let on_move = Closure::<dyn FnMut()>::new(move || {
+            draw_grid(&m4);
+            load_lands(&m4);
+        })
+        .into_js_value();
         call(&m, "on", &[JsValue::from_str("moveend"), on_move]);
         draw_grid(&m);
+        load_lands(&m);
     });
 }
 /// 읍·면·동 경계가 보이기 시작하는 확대, 구역 격자가 보이기 시작하는 확대
@@ -553,5 +573,394 @@ pub fn open() {
             return;
         }
         load_lib();
+    });
+}
+
+/* ---------- 땅 사고팔기 ----------
+ * 구역 한 칸이 땅 하나예요. 지금 내가 서 있는 칸만 사고팔 수 있어요 (휴대폰 위치로 확인해요).
+ * 값은 칸 안의 땅 넓이(바다는 빼요)로 정해요: 100㎡마다 1 멸공 (올림), 팔면 산 값의 절반(내림)이 돌아와요.
+ * 넓이는 읍·면·동 경계를 칸 네모로 잘라서 재요. 서버(firestore.rules)는 넓이가 칸 넓이의 2~101%인지, 값과 돌려받는 값이 넓이에 맞는지 검사해요.
+ */
+
+/// 위치가 이보다 흐리면(미터) 어느 칸에 있는지 믿지 않아요
+const MAX_ACC: f64 = 100.0;
+/// 땅 넓이를 재는 미터 환산 (위도 1도, 경도 1도 × cos(위도)). 서버의 cellArea와 같은 수예요
+const M_LAT: f64 = 110950.0;
+const M_LON: f64 = 111320.0;
+
+struct Land {
+    owner: String,
+    name: String,
+    price: f64,
+    back: f64,
+}
+struct Pick {
+    i: i64,
+    j: i64,
+    area: f64,
+}
+
+thread_local! {
+    /// 읍·면·동 경계: (둘레 네모 [서, 남, 동, 북], 모양)
+    static DONGS: RefCell<Vec<([f64; 4], JsValue)>> = const { RefCell::new(Vec::new()) };
+    /// 내 위치 (위도, 경도, 정확도 m)
+    static POS: Cell<Option<(f64, f64, f64)>> = const { Cell::new(None) };
+    static PICK: RefCell<Option<Pick>> = const { RefCell::new(None) };
+    /// 주인 있는 땅 (칸 → 땅), 묶음마다 마지막으로 읽은 때
+    static OWNED: RefCell<std::collections::HashMap<(i64, i64), Land>> = RefCell::new(std::collections::HashMap::new());
+    static READ_AT: RefCell<std::collections::HashMap<i64, f64>> = RefCell::new(std::collections::HashMap::new());
+    static LAND_BUSY: Cell<bool> = const { Cell::new(false) };
+    static ACT_BOUND: Cell<bool> = const { Cell::new(false) };
+}
+
+fn cache_dongs(fc: &JsValue) {
+    let list: Vec<([f64; 4], JsValue)> = js_sys::Array::from(&get(fc, "features"))
+        .iter()
+        .filter_map(|f| {
+            let b: Vec<f64> = js_sys::Array::from(&get(&get(&f, "properties"), "b")).iter().filter_map(|v| v.as_f64()).collect();
+            (b.len() == 4).then(|| ([b[0], b[1], b[2], b[3]], get(&f, "geometry")))
+        })
+        .collect();
+    DONGS.with(|d| *d.borrow_mut() = list);
+}
+
+/// 다각형을 네모 [x0,x1]×[y0,y1]로 잘라요 (Sutherland–Hodgman)
+fn clip(mut p: Vec<(f64, f64)>, x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<(f64, f64)> {
+    for e in 0..4 {
+        if p.is_empty() {
+            break;
+        }
+        let inside = |q: (f64, f64)| match e {
+            0 => q.0 >= x0,
+            1 => q.0 <= x1,
+            2 => q.1 >= y0,
+            _ => q.1 <= y1,
+        };
+        let cut = |a: (f64, f64), b: (f64, f64)| {
+            let t = match e {
+                0 => (x0 - a.0) / (b.0 - a.0),
+                1 => (x1 - a.0) / (b.0 - a.0),
+                2 => (y0 - a.1) / (b.1 - a.1),
+                _ => (y1 - a.1) / (b.1 - a.1),
+            };
+            (a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1))
+        };
+        let n = p.len();
+        let mut out = Vec::with_capacity(n + 4);
+        for k in 0..n {
+            let (prev, cur) = (p[(k + n - 1) % n], p[k]);
+            match (inside(prev), inside(cur)) {
+                (true, true) => out.push(cur),
+                (true, false) => out.push(cut(prev, cur)),
+                (false, true) => {
+                    out.push(cut(prev, cur));
+                    out.push(cur);
+                }
+                _ => {}
+            }
+        }
+        p = out;
+    }
+    p
+}
+fn shoelace(p: &[(f64, f64)]) -> f64 {
+    let n = p.len();
+    (0..n).map(|k| p[k].0 * p[(k + 1) % n].1 - p[(k + 1) % n].0 * p[k].1).sum::<f64>() / 2.0
+}
+/// 칸 전체 넓이(㎡)
+fn cell_full(i: i64) -> f64 {
+    let lat = (i as f64 + 0.5) * CELL_LAT;
+    CELL_LAT * M_LAT * CELL_LON * M_LON * lat.to_radians().cos()
+}
+/// 칸 안의 땅 넓이(㎡, 바다 빼고): 읍·면·동 경계를 칸으로 잘라서 더해요
+fn land_area(i: i64, j: i64) -> f64 {
+    let (y0, x0) = (i as f64 * CELL_LAT, j as f64 * CELL_LON);
+    let (y1, x1) = (y0 + CELL_LAT, x0 + CELL_LON);
+    let ring = |r: JsValue| -> Vec<(f64, f64)> {
+        js_sys::Array::from(&r)
+            .iter()
+            .map(|c| {
+                let c = js_sys::Array::from(&c);
+                (c.get(0).as_f64().unwrap_or(0.0), c.get(1).as_f64().unwrap_or(0.0))
+            })
+            .collect()
+    };
+    let mut deg2 = 0.0;
+    DONGS.with(|d| {
+        for (b, g) in d.borrow().iter() {
+            if b[0] > x1 || b[2] < x0 || b[1] > y1 || b[3] < y0 {
+                continue;
+            }
+            let coords = get(g, "coordinates");
+            let polys: Vec<JsValue> = if get(g, "type").as_string().as_deref() == Some("MultiPolygon") { js_sys::Array::from(&coords).iter().collect() } else { vec![coords] };
+            for poly in polys {
+                for (k, r) in js_sys::Array::from(&poly).iter().enumerate() {
+                    let a = shoelace(&clip(ring(r), x0, y0, x1, y1)).abs();
+                    deg2 += if k == 0 { a } else { -a };
+                }
+            }
+        }
+    });
+    let m2 = deg2 * M_LAT * M_LON * ((i as f64 + 0.5) * CELL_LAT).to_radians().cos();
+    m2.clamp(0.0, cell_full(i)).floor()
+}
+fn price_of(area: f64) -> (f64, f64) {
+    let p = (area / 100.0).ceil();
+    (p, (p / 2.0).floor())
+}
+fn cell_id(i: i64, j: i64) -> String {
+    format!("{i}_{j}")
+}
+fn blk_of(i: i64, j: i64) -> i64 {
+    i.div_euclid(16) * 10000 + j.div_euclid(16)
+}
+fn my_uid() -> String {
+    cloud::cloud().and_then(|c| cloud::get(&c, "uid").as_string()).unwrap_or_default()
+}
+fn my_name() -> String {
+    let u = cloud::cloud().map(|c| cloud::get(&c, "user")).unwrap_or(JsValue::NULL);
+    let n = cloud::get(&u, "name").as_string().unwrap_or_default();
+    let n = if n.trim().is_empty() { cloud::get(&u, "id").as_string().unwrap_or_default() } else { n };
+    n.chars().take(20).collect()
+}
+/// 구역 이름 뒤 을/를 (끝 숫자를 읽은 소리로 정해요: 2·4·5·9는 받침이 없어요)
+fn eul(name: &str) -> &'static str {
+    if name.ends_with(['2', '4', '5', '9']) { "를" } else { "을" }
+}
+fn won(v: f64) -> String {
+    format!("{} 멸공", cloud::fmt_num(v, 0))
+}
+fn sqm(v: f64) -> String {
+    format!("{}㎡", cloud::fmt_num(v, 0))
+}
+
+fn pick_cell(i: i64, j: i64) {
+    let area = land_area(i, j);
+    PICK.with(|p| *p.borrow_mut() = Some(Pick { i, j, area }));
+    bind_act();
+    paint_land();
+}
+fn pick_none() {
+    PICK.with(|p| *p.borrow_mut() = None);
+    paint_land();
+}
+
+/// 고른 칸 카드의 넓이·값·주인 줄과 사기/팔기 단추를 그려요
+fn paint_land() {
+    let (Some(x), Some(btn)) = (by_id("map-prov-x"), by_id("map-act")) else { return };
+    let Some((i, j, area)) = PICK.with(|p| p.borrow().as_ref().map(|p| (p.i, p.j, p.area))) else {
+        x.set_hidden(true);
+        btn.set_hidden(true);
+        return;
+    };
+    let uid = my_uid();
+    let owner = OWNED.with(|o| o.borrow().get(&(i, j)).map(|l| (l.owner.clone(), l.name.clone(), l.back, l.price)));
+    let (price, back0) = price_of(area);
+    let line = if area < cell_full(i) * 0.02 {
+        "바다예요. 살 수 없어요".to_string()
+    } else {
+        match &owner {
+            None => format!("{} · {} · 주인 없음", sqm(area), won(price)),
+            Some((o, _, _, p)) if *o == uid => format!("{} · 내 땅 · 산 값 {}", sqm(area), won(*p)),
+            Some((_, n, _, _)) => format!("{} · 주인 {}", sqm(area), if n.is_empty() { "있음" } else { n }),
+        }
+    };
+    dom::set_text("map-prov-x", &line);
+    x.set_hidden(false);
+    let sea = area < cell_full(i) * 0.02;
+    let mine = owner.as_ref().is_some_and(|(o, ..)| *o == uid && !uid.is_empty());
+    // 남의 땅·바다는 단추가 없어요
+    if sea || (owner.is_some() && !mine) {
+        btn.set_hidden(true);
+        return;
+    }
+    let pos = POS.get();
+    let here = pos.is_some_and(|(la, lo, acc)| acc <= MAX_ACC && cell_of(la, lo) == (i, j));
+    let verb = if mine { "팔" } else { "살" };
+    let (label, enabled, act) = if uid.is_empty() {
+        (format!("로그인하면 {verb} 수 있어요"), false, "")
+    } else if pos.is_none() {
+        ("내 위치 켜기".to_string(), true, "loc")
+    } else if pos.is_some_and(|(_, _, acc)| acc > MAX_ACC) {
+        ("위치가 아직 정확하지 않아요".to_string(), false, "")
+    } else if !here {
+        (format!("이 칸에 있어야 {verb} 수 있어요"), false, "")
+    } else if mine {
+        (format!("팔기 · {} 돌려받기", won(owner.map(|o| o.2).unwrap_or(back0))), true, "sell")
+    } else {
+        (format!("사기 · {}", won(price)), true, "buy")
+    };
+    dom::set_text("map-act", &label);
+    let _ = btn.set_attribute("data-act", act);
+    let _ = btn.toggle_attribute_with_force("disabled", !enabled);
+    let _ = btn.class_list().toggle_with_force("sell", act == "sell");
+    btn.set_hidden(false);
+}
+
+fn bind_act() {
+    if ACT_BOUND.replace(true) {
+        return;
+    }
+    let Some(b) = by_id("map-act") else { return };
+    dom::on(&b, "click", |e| {
+        let act = e.current_target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()).and_then(|t| t.get_attribute("data-act")).unwrap_or_default();
+        match act.as_str() {
+            "loc" => locate(false),
+            "buy" => wasm_bindgen_futures::spawn_local(buy()),
+            "sell" => wasm_bindgen_futures::spawn_local(sell()),
+            _ => {}
+        }
+    });
+}
+
+/// 지금 고른 칸에 내가 있는지 다시 확인해요 (누르는 사이에 움직였을 수 있어요)
+fn here_pick() -> Option<(i64, i64, f64)> {
+    let (i, j, area) = PICK.with(|p| p.borrow().as_ref().map(|p| (p.i, p.j, p.area)))?;
+    let (la, lo, acc) = POS.get()?;
+    (acc <= MAX_ACC && cell_of(la, lo) == (i, j)).then_some((i, j, area))
+}
+
+async fn buy() {
+    let Some((i, j, area)) = here_pick() else {
+        return crate::shell::toast("그 칸에 있을 때만 살 수 있어요");
+    };
+    let (price, back) = price_of(area);
+    if LAND_BUSY.replace(true) {
+        return;
+    }
+    let name = cell_name(i, j);
+    if !crate::shell::ask(&format!("{name}{} 살까요?", eul(&name)), &format!("땅 넓이가 {}예요. {}이 빠지고, 나중에 팔면 {}을 돌려받아요.", sqm(area), won(price), won(back)), "사기", "취소").await {
+        LAND_BUSY.set(false);
+        return;
+    }
+    if let Err(m) = crate::money::ensure(price).await {
+        LAND_BUSY.set(false);
+        crate::shell::ask("살 수 없어요", &m, "확인", "").await;
+        return;
+    }
+    let (id, me) = (cell_id(i, j), my_name());
+    let id2 = id.clone();
+    let f = Closure::once_into_js(move || {
+        cloud::call_now("landBuy", &[JsValue::from_str(&id2), area.into(), price.into(), JsValue::from_str(&me)]).unwrap_or(JsValue::UNDEFINED)
+    });
+    let r = cloud::settle(crate::money::wallet_op(f.unchecked_into()).into()).await;
+    LAND_BUSY.set(false);
+    match r {
+        Ok(_) => {
+            OWNED.with(|o| o.borrow_mut().insert((i, j), Land { owner: my_uid(), name: my_name(), price, back }));
+            redraw_owned();
+            paint_land();
+            crate::money::log(&dom::obj(&[("t", js_sys::Date::now().into()), ("name", JsValue::from_str(&format!("{name} 땅 구입"))), ("cat", "땅".into()), ("icon", "land".into()), ("amt", (-price).into())]));
+            dom::vibrate(14);
+            crate::shell::toast(&format!("{name}{} 샀어요", eul(&name)));
+        }
+        Err(e) => {
+            // 그 사이 누가 먼저 샀을 수 있어요: 이 칸 묶음을 다시 읽어요
+            READ_AT.with(|r| r.borrow_mut().remove(&blk_of(i, j)));
+            if let Some(m) = MAP.with(|m| m.borrow().clone()) {
+                load_lands(&m);
+            }
+            crate::shell::toast(&format!("사지 못했어요. {}", cloud::why(&e.code)));
+        }
+    }
+}
+
+async fn sell() {
+    let Some((i, j, _)) = here_pick() else {
+        return crate::shell::toast("그 칸에 있을 때만 팔 수 있어요");
+    };
+    let Some(back) = OWNED.with(|o| o.borrow().get(&(i, j)).map(|l| l.back)) else { return };
+    if LAND_BUSY.replace(true) {
+        return;
+    }
+    let name = cell_name(i, j);
+    if !crate::shell::ask(&format!("{name}{} 팔까요?", eul(&name)), &format!("산 값의 절반인 {}을 돌려받아요. 판 땅은 누구나 다시 살 수 있어요.", won(back)), "팔기", "취소").await {
+        LAND_BUSY.set(false);
+        return;
+    }
+    let id = cell_id(i, j);
+    let f = Closure::once_into_js(move || cloud::call_now("landSell", &[JsValue::from_str(&id)]).unwrap_or(JsValue::UNDEFINED));
+    let r = cloud::settle(crate::money::wallet_op(f.unchecked_into()).into()).await;
+    LAND_BUSY.set(false);
+    match r {
+        Ok(v) => {
+            let got = v.as_f64().unwrap_or(back);
+            OWNED.with(|o| o.borrow_mut().remove(&(i, j)));
+            redraw_owned();
+            paint_land();
+            crate::money::log(&dom::obj(&[("t", js_sys::Date::now().into()), ("name", JsValue::from_str(&format!("{name} 땅 판매"))), ("cat", "땅".into()), ("icon", "land".into()), ("amt", got.into())]));
+            dom::vibrate(14);
+            crate::shell::toast(&format!("{name}{} 팔고 {}을 받았어요", eul(&name), won(got)));
+        }
+        Err(e) => crate::shell::toast(&format!("팔지 못했어요. {}", cloud::why(&e.code))),
+    }
+}
+
+/// 주인 있는 땅을 지도에 다시 그려요
+fn redraw_owned() {
+    let Some(m) = MAP.with(|m| m.borrow().clone()) else { return };
+    let uid = my_uid();
+    let feats: Vec<String> = OWNED.with(|o| {
+        o.borrow()
+            .iter()
+            .map(|((i, j), l)| {
+                let (a, b) = (*i as f64 * CELL_LAT, *j as f64 * CELL_LON);
+                let (c, d) = (a + CELL_LAT, b + CELL_LON);
+                let props = dom::obj(&[("me", (l.owner == uid).into()), ("n", JsValue::from_str(&l.name))]);
+                let props = js_sys::JSON::stringify(&props).ok().and_then(|s| s.as_string()).unwrap_or_else(|| "{}".into());
+                format!(r#"{{"type":"Feature","properties":{props},"geometry":{{"type":"Polygon","coordinates":[[[{b},{a}],[{d},{a}],[{d},{c}],[{b},{c}],[{b},{a}]]]}}}}"#)
+            })
+            .collect()
+    });
+    set_data(&m, "owned", &json(&format!(r#"{{"type":"FeatureCollection","features":[{}]}}"#, feats.join(","))));
+}
+
+/// 가까이 볼 때 보이는 곳의 땅 주인을 읽어요 (16×16칸 묶음마다 1분에 한 번까지)
+fn load_lands(m: &JsValue) {
+    let zoom = call(m, "getZoom", &[]).as_f64().unwrap_or(0.0);
+    if zoom < GRID_Z - 0.3 || my_uid().is_empty() {
+        return;
+    }
+    let b = call(m, "getBounds", &[]);
+    let n = |v: JsValue| v.as_f64().unwrap_or(0.0);
+    let (i0, j0) = cell_of(n(call(&b, "getSouth", &[])), n(call(&b, "getWest", &[])));
+    let (i1, j1) = cell_of(n(call(&b, "getNorth", &[])), n(call(&b, "getEast", &[])));
+    let now = js_sys::Date::now();
+    let mut want = Vec::new();
+    for bi in i0.div_euclid(16)..=i1.div_euclid(16) {
+        for bj in j0.div_euclid(16)..=j1.div_euclid(16) {
+            let k = bi * 10000 + bj;
+            if READ_AT.with(|r| r.borrow().get(&k).is_none_or(|t| now - t > 60_000.0)) {
+                want.push(k);
+            }
+        }
+    }
+    // 기울여서 멀리까지 보이면 가까운 30묶음까지만 읽어요 (한 번에 찾을 수 있는 수예요)
+    want.truncate(30);
+    if want.is_empty() {
+        return;
+    }
+    for k in &want {
+        READ_AT.with(|r| r.borrow_mut().insert(*k, now));
+    }
+    wasm_bindgen_futures::spawn_local(async move {
+        let blks: js_sys::Array = want.iter().map(|k| JsValue::from_f64(*k as f64)).collect();
+        let Ok(list) = cloud::call("landList", &[blks.into()]).await else {
+            for k in &want {
+                READ_AT.with(|r| r.borrow_mut().remove(k));
+            }
+            return;
+        };
+        OWNED.with(|o| {
+            let mut o = o.borrow_mut();
+            o.retain(|(i, j), _| !want.contains(&blk_of(*i, *j)));
+            for l in js_sys::Array::from(&list).iter() {
+                let num = |k: &str| get(&l, k).as_f64().unwrap_or(0.0);
+                let st = |k: &str| get(&l, k).as_string().unwrap_or_default();
+                o.insert((num("i") as i64, num("j") as i64), Land { owner: st("owner"), name: st("name"), price: num("price"), back: num("back") });
+            }
+        });
+        redraw_owned();
+        paint_land();
     });
 }

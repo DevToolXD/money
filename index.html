@@ -17,7 +17,7 @@
 <meta name="apple-mobile-web-app-title" content="자본주의">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="stylesheet" href="app/tokens.css?v=2">
-<link rel="stylesheet" href="app/app.css?v=204">
+<link rel="stylesheet" href="app/app.css?v=205">
 <link rel="stylesheet" href="app/glass.css?v=1">
 </head>
 <body>
@@ -48,7 +48,7 @@
         <div class="map-ctl">
           <button type="button" class="glass-btn round" id="map-loc" aria-label="내 위치"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11.5 20 4l-7.5 16-1.7-6.8Z"/></svg></button>
         </div>
-        <div class="map-prov glass-btn" id="map-prov" hidden><small id="map-prov-p"></small><b id="map-prov-n"></b></div>
+        <div class="map-prov glass-btn" id="map-prov" hidden><small id="map-prov-p"></small><b id="map-prov-n"></b><span class="map-prov-x" id="map-prov-x" hidden></span><button type="button" class="map-act" id="map-act" hidden></button></div>
         <div class="map-empty" id="map-empty" hidden><b>지도 키가 아직 없어요</b><p>관리 탭에서 Mapbox 토큰을 넣으면 지도가 보여요</p></div>
       </div>
     </section>
@@ -358,6 +358,6 @@
 </div>
 
 <script type="module" src="app/firebase.js?v=58"></script>
-<script type="module" src="app/rs/boot.js?v=172"></script>
+<script type="module" src="app/rs/boot.js?v=173"></script>
 </body>
 </html>
