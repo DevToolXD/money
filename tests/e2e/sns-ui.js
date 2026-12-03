@@ -74,7 +74,7 @@ const res = []; const ok = (n, v) => { res.push(!!v); console.log((v ? 'PASS ' :
   ok('배경 고르기도 있어요', (await a.$$('#group-sheet [data-pick]')).length === 5);
   await a.fill('#grp-name', '새 방이름'); await a.press('#grp-name', 'Enter'); await a.waitForTimeout(2000);
   ok('방 이름이 바뀌어요', (await a.textContent('#thread-name')).includes('새 방이름'));
-  await a.setInputFiles('#grp-file', path.join(__dirname, 'shots', 'sns.png')); await a.waitForTimeout(2500);
+  await a.setInputFiles('#grp-file', path.join(__dirname, 'fixtures', 'wide.png')); await a.waitForTimeout(2500);
   ok('방 사진이 바뀌어요', await a.$eval('#thread-avatar', (e) => e.classList.contains('photo')));
   await a.click('#group-sheet [data-pick="mint"]'); await a.waitForTimeout(400);
   ok('방 배경이 바뀌어요', (await a.getAttribute('#thread', 'data-wall')) === 'mint');

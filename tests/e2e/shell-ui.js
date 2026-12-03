@@ -34,12 +34,8 @@ const active = (p) => p.evaluate(() => document.querySelector('.screen.is-active
   const sfx = Date.now().toString(36).slice(-4);
   // 손님
   ok('처음 화면은 메시지', (await active(p)) === 'messages');
-  ok('손님: 로그인하면 대화를 시작할 수 있어요', (await text(p, '#chat-empty')).includes('로그인하면'));
-  await tab(p, 'account'); await p.waitForTimeout(600);
-  ok('계정 탭: 로그인 카드', !(await p.isHidden('#auth-card')) && (await p.isHidden('#auth-row')));
-  ok('위쪽 제목도 바뀌어요', (await text(p, '#topbar-title')) === (await p.evaluate(() => document.querySelector('.screen.is-active').dataset.title)));
-  await p.click('#open-login'); await p.waitForTimeout(900);
-  ok('로그인 화면이 열려요', await p.evaluate(() => document.getElementById('login').classList.contains('is-open')) && (await text(p, '#login-title')) === '로그인');
+  // 손님: 로그인하지 않으면 로그인 화면만 보여요 (닫기 없음)
+  ok('로그인 화면이 바로 열려요 (닫기 없음)', await p.evaluate(() => document.getElementById('login').classList.contains('is-open')) && (await text(p, '#login-title')) === '로그인' && (await p.isHidden('#login-close')));
   await p.click('#login-submit'); await p.waitForTimeout(200);
   ok('빈칸이면 안내', (await text(p, '#login-error')) === '아이디와 비밀번호를 입력해 주세요');
   await p.fill('#login-email', 'a!'); await p.fill('#login-pw', 'abc123'); await p.click('#login-submit'); await p.waitForTimeout(200);
@@ -60,6 +56,8 @@ const active = (p) => p.evaluate(() => document.querySelector('.screen.is-active
   for (let i = 0; i < 40 && !inOk; i++) { await p.waitForTimeout(250); inOk = !(await p.evaluate(() => document.getElementById('login').classList.contains('is-open'))); }
   ok('가입하면 로그인 화면이 닫혀요', inOk);
   await p.waitForTimeout(2500);
+  await tab(p, 'account'); await p.waitForTimeout(600);
+  ok('위쪽 제목도 바뀌어요', (await text(p, '#topbar-title')) === (await p.evaluate(() => document.querySelector('.screen.is-active').dataset.title)));
   ok('계정 화면: 이름과 아이디', (await text(p, '#profile-name')) === '홍길동' && (await text(p, '#profile-id')) === '@' + id);
   ok('로그아웃 줄이 보여요', !(await p.isHidden('#auth-row')));
   const uid = await p.evaluate(() => window.cloud.uid);
