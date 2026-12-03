@@ -44,7 +44,7 @@
 - 베타 초기화(관리 탭)는 Firestore를 모두 지우고(`meta/beta`를 done으로), 로그인 계정은 `fire.rs`의 `reset_account`/`sign_in`/`reclaim`이 "초기화 전에 만든 계정"을 사람들이 앱을 열 때·로그인할 때·같은 비밀번호로 가입할 때 스스로 지워요 (브라우저에서는 남의 계정을 지울 수 없어서요. owner는 빼요). 관리자가 다시 누르면 done에서 다시 시작해요.
 - 월급: 앱을 켜 두고 본 시간(presence.play) 5분마다 20 멸공 (뒤에 가 있는 시간은 안 세요). 받은 횟수는 presence.paid, 지갑 op 'salary' (`fire.rs` salary_claim, `presence.rs` pay_salary, firestore.rules).
 - 사진 조정: 프로필 사진을 고르면 `crop.rs`의 조정 화면(끌고 모아서 정사각형 틀에 맞춰 저장)이 떠요. 밀어서 답장은 `chat/reply.rs`(말풍선을 오른쪽으로 밀기, 메시지 're'), 자판 위치 맞춤은 `viewport.rs`예요.
-- 지도 탭(`map.rs`)은 Mapbox GL(Streets 스타일 + 3D 건물 층, 화면 밀도 2배까지)이에요. Standard 스타일은 폰에서 렉이 심해서 쓰지 않아요. Mapbox가 JS로만 주는 라이브러리라 `app/vendor/mapbox-gl-csp.js`(+ 워커, CSS)에 그대로 두고 러스트가 불러요. 토큰은 관리 탭에서 넣고 `meta/mapbox`에 저장돼요. 땅(프로빈스)은 한국 시·군·구 250곳이에요(`app/data/districts-kr.json`, 시·도 경계 `provinces-kr.json`, 통계청 2018 경계를 mapshaper로 줄였어요). 누르면 고르고 이름 카드가 떠요. 운전용(길 이름·번호 표지·일방통행·교차로·신호·교통)은 숨기고, 내 위치(파란 점)는 위치 버튼을 눌러야 권한을 물어요. 워터마크는 잠깐 CSS로 숨겼어요.
+- 지도 탭(`map.rs`)은 Mapbox GL(Streets 스타일 + 3D 건물 층, 화면 밀도 2배까지)이에요. Standard 스타일은 폰에서 렉이 심해서 쓰지 않아요. Mapbox가 JS로만 주는 라이브러리라 `app/vendor/mapbox-gl-csp.js`(+ 워커, CSS)에 그대로 두고 러스트가 불러요. 토큰은 관리 탭에서 넣고 `meta/mapbox`에 저장돼요. 땅(프로빈스)은 한국 읍·면·동 3,504곳이에요. 색 없이 검은 윤곽선만 그려요(`app/data/dongs-kr.json`, 시·군·구·시·도 경계선 `borders-kr.json`, 이름 자리 `labels-kr.json`, 통계청 2018 경계를 mapshaper 5%로 줄였어요). 누르면 고르고 이름 카드가 떠요. 운전용(길 이름·번호 표지·일방통행·교차로·신호·교통)은 숨기고, 내 위치(파란 점)는 위치 버튼을 눌러야 권한을 물어요. 워터마크는 잠깐 CSS로 숨겼어요.
 - 익명 로그인 금지. 사용자 글·사진은 반드시 `esc()`/`safeImg()`를 거쳐요. 인라인 스크립트는 CSP가 막아요.
 - 서버를 아끼는 구조(최근 40개만 듣기, 프로필 캐시, 이자 10분 정산)와 backdrop 사진 찍기 간격을 느슨하게 되돌리지 않아요.
 - 탭 바 뒤 화면 사진(html2canvas)은 껐어요. 찍을 때마다 화면이 50~430ms 멈춰서(폰처럼 느린 CPU로 쟀어요) 렉의 주범이었어요. 탭 바 유리는 화면 바탕색으로 그려요. 다시 켜지 말아요.

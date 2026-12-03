@@ -195,10 +195,10 @@ fn json(s: &str) -> JsValue {
     js_sys::JSON::parse(s).unwrap_or(JsValue::NULL)
 }
 
-/// 프로빈스: 한국 시·군·구 250곳을 색칠한 땅 + 얇은 경계선, 시·도 17곳은 굵은 경계선과 큰 이름이에요. 확대하면 시·군·구 이름이 나와요.
-/// 눌러서 고르면 진하게 칠하고 이름 카드를 보여줘요.
-/// 땅 모양은 `app/data/districts-kr.json`(통계청 시·군·구 경계, mapshaper로 줄임, 이웃은 다른 색이 되게 색 번호 k를 미리 넣었어요)과
-/// `provinces-kr.json`(그 시·군·구를 시·도로 합친 경계)이에요
+/// 프로빈스: 한국 읍·면·동 3,504곳을 색 없이 검은 윤곽선으로 그려요. 시·군·구 경계는 조금 굵게, 시·도 경계는 더 굵게 겹쳐 그려요.
+/// 이름은 멀리서는 시·도, 가까이 가면 시·군·구, 더 가까이 가면 읍·면·동이 보여요. 눌러서 고르면 옅게 칠하고 이름 카드를 보여줘요.
+/// `app/data/dongs-kr.json`(통계청 2018 읍·면·동 경계를 mapshaper로 줄인 것), `borders-kr.json`(같은 경계에서 뽑은 시·군·구·시·도 경계선),
+/// `labels-kr.json`(시·군·구·시·도 이름 자리)
 async fn fetch_json(url: &str) -> Option<JsValue> {
     let w = web_sys::window()?;
     let r = wasm_bindgen_futures::JsFuture::from(w.fetch_with_str(url)).await.ok()?;
@@ -208,62 +208,58 @@ async fn fetch_json(url: &str) -> Option<JsValue> {
 fn add_provinces(m: &JsValue) {
     let m = m.clone();
     wasm_bindgen_futures::spawn_local(async move {
-        let (Some(dist), Some(prov)) = (fetch_json("app/data/districts-kr.json?v=1").await, fetch_json("app/data/provinces-kr.json?v=2").await) else { return };
-        if MAP.with(|x| x.borrow().is_none()) || call(&m, "getSource", &[JsValue::from_str("dist")]).is_truthy() {
+        let (Some(dong), Some(border), Some(label)) = (
+            fetch_json("app/data/dongs-kr.json?v=1").await,
+            fetch_json("app/data/borders-kr.json?v=1").await,
+            fetch_json("app/data/labels-kr.json?v=1").await,
+        ) else {
+            return;
+        };
+        if MAP.with(|x| x.borrow().is_none()) || call(&m, "getSource", &[JsValue::from_str("dong")]).is_truthy() {
             return;
         }
-        for (id, data) in [("dist", dist), ("prov", prov)] {
+        for (id, data) in [("dong", dong), ("border", border), ("plabel", label)] {
             call(&m, "addSource", &[JsValue::from_str(id), dom::obj(&[("type", JsValue::from_str("geojson")), ("data", data)])]);
         }
         let before = first_label(&m);
-        let color = json(r##"["match",["get","k"],0,"#ef9a9a",1,"#90caf9",2,"#a5d6a7",3,"#ffe082",4,"#ce93d8",5,"#ffcc80","#e0e0e0"]"##);
         let add = |id: &str, ty: &str, src: &str, extra: &[(&str, JsValue)]| {
             let mut kv = vec![("id", JsValue::from_str(id)), ("type", JsValue::from_str(ty)), ("source", JsValue::from_str(src))];
             kv.extend(extra.iter().map(|(k, v)| (*k, v.clone())));
             call(&m, "addLayer", &[dom::obj(&kv), before.clone()]);
         };
+        let s = JsValue::from_str;
+        let line = |w: &str, o: f64| dom::obj(&[("line-color", s("#000")), ("line-width", json(w)), ("line-opacity", o.into())]);
         let font = json(r#"["DIN Pro Medium","Arial Unicode MS Regular"]"#);
-        let halo = |c: &str| dom::obj(&[("text-color", JsValue::from_str("#1f2937")), ("text-halo-color", JsValue::from_str(c)), ("text-halo-width", 1.5.into())]);
-        add("dist-fill", "fill", "dist", &[("paint", dom::obj(&[("fill-color", color), ("fill-opacity", json(r#"["interpolate",["linear"],["zoom"],6,0.5,13,0.28]"#))]))]);
-        add("dist-sel", "fill", "dist", &[("filter", json(r#"["==",["get","c"],""]"#)), ("paint", dom::obj(&[("fill-color", JsValue::from_str("#0a7cff")), ("fill-opacity", 0.38.into())]))]);
-        add("dist-line", "line", "dist", &[("paint", dom::obj(&[("line-color", JsValue::from_str("#6b7686")), ("line-width", json(r#"["interpolate",["linear"],["zoom"],6,0.4,12,1.4]"#)), ("line-opacity", 0.75.into())]))]);
-        add("prov-line", "line", "prov", &[("paint", dom::obj(&[("line-color", JsValue::from_str("#3b4656")), ("line-width", json(r#"["interpolate",["linear"],["zoom"],5,1.2,12,3]"#)), ("line-opacity", 0.9.into())]))]);
-        add(
-            "dist-label",
-            "symbol",
-            "dist",
-            &[
-                ("minzoom", 8.6.into()),
-                ("layout", dom::obj(&[("text-field", json(r#"["get","n"]"#)), ("text-font", font.clone()), ("text-size", json(r#"["interpolate",["linear"],["zoom"],8.6,10,13,15]"#))])),
-                ("paint", halo("rgba(255,255,255,0.9)")),
-            ],
-        );
-        add(
-            "prov-label",
-            "symbol",
-            "prov",
-            &[
-                ("maxzoom", 8.6.into()),
-                ("layout", dom::obj(&[("text-field", json(r#"["get","n"]"#)), ("text-font", font), ("text-size", json(r#"["interpolate",["linear"],["zoom"],5,11,8.6,16]"#))])),
-                ("paint", halo("rgba(255,255,255,0.9)")),
-            ],
-        );
-        // 땅을 누르면 그 시·군·구를 고르고, 빈 곳을 누르면 풀어요
+        let text = |size: &str| dom::obj(&[("text-field", json(r#"["get","n"]"#)), ("text-font", font.clone()), ("text-size", json(size)), ("text-padding", 4.0.into())]);
+        let ink = || dom::obj(&[("text-color", s("#000")), ("text-halo-color", s("rgba(255,255,255,0.92)")), ("text-halo-width", 1.4.into())]);
+        // 누르기만 받는 투명한 땅 (색은 칠하지 않아요)
+        add("dong-hit", "fill", "dong", &[("paint", dom::obj(&[("fill-color", s("#000")), ("fill-opacity", 0.0.into())]))]);
+        add("dong-sel", "fill", "dong", &[("filter", json(r#"["==",["get","c"],""]"#)), ("paint", dom::obj(&[("fill-color", s("#000")), ("fill-opacity", 0.14.into())]))]);
+        add("dong-line", "line", "dong", &[("paint", line(r#"["interpolate",["linear"],["zoom"],6,0.15,9,0.4,13,1]"#, 0.75))]);
+        add("dist-line", "line", "border", &[("filter", json(r#"["==",["get","l"],"d"]"#)), ("paint", line(r#"["interpolate",["linear"],["zoom"],6,0.5,12,1.6]"#, 0.9))]);
+        add("prov-line", "line", "border", &[("filter", json(r#"["==",["get","l"],"p"]"#)), ("paint", line(r#"["interpolate",["linear"],["zoom"],5,1,12,2.6]"#, 1.0))]);
+        add("dong-sel-line", "line", "dong", &[("filter", json(r#"["==",["get","c"],""]"#)), ("paint", line(r#"["interpolate",["linear"],["zoom"],6,1.5,13,3]"#, 1.0))]);
+        add("prov-label", "symbol", "plabel", &[("filter", json(r#"["==",["get","l"],"p"]"#)), ("maxzoom", 8.6.into()), ("layout", text(r#"["interpolate",["linear"],["zoom"],5,11,8.6,15]"#)), ("paint", ink())]);
+        add("dist-label", "symbol", "plabel", &[("filter", json(r#"["==",["get","l"],"d"]"#)), ("minzoom", 8.6.into()), ("maxzoom", 11.6.into()), ("layout", text(r#"["interpolate",["linear"],["zoom"],8.6,10,11.6,14]"#)), ("paint", ink())]);
+        add("dong-label", "symbol", "dong", &[("minzoom", 11.6.into()), ("layout", text(r#"["interpolate",["linear"],["zoom"],11.6,10,15,14]"#)), ("paint", ink())]);
+        // 땅을 누르면 그 읍·면·동을 고르고, 빈 곳을 누르면 풀어요
         let m2 = m.clone();
         let on_click = Closure::<dyn FnMut(JsValue)>::new(move |e: JsValue| {
-            let hits = call(&m2, "queryRenderedFeatures", &[get(&e, "point"), dom::obj(&[("layers", json(r#"["dist-fill"]"#))])]);
+            let hits = call(&m2, "queryRenderedFeatures", &[get(&e, "point"), dom::obj(&[("layers", json(r#"["dong-hit"]"#))])]);
             let pr = js_sys::Array::from(&hits).iter().next().map(|f| get(&f, "properties"));
             let g = |k: &str| pr.as_ref().and_then(|p| get(p, k).as_string()).unwrap_or_default();
-            select_province(&m2, &g("c"), &g("p"), &g("n"));
+            select_province(&m2, &g("c"), &format!("{} {}", g("p"), g("d")), &g("n"));
         })
         .into_js_value();
         call(&m, "on", &[JsValue::from_str("click"), on_click]);
     });
 }
-/// 시·군·구 고르기 (코드가 빈 글이면 풀기): 진하게 칠하고 "시·도 이름" 카드를 보여줘요
+/// 읍·면·동 고르기 (코드가 빈 글이면 풀기): 옅게 칠하고 굵은 윤곽선, "시·도 시·군·구 / 읍·면·동" 카드를 보여줘요
 fn select_province(m: &JsValue, code: &str, prov: &str, name: &str) {
     let q = js_sys::JSON::stringify(&JsValue::from_str(code)).ok().and_then(|s| s.as_string()).unwrap_or_else(|| "\"\"".into());
-    call(m, "setFilter", &[JsValue::from_str("dist-sel"), json(&format!(r#"["==",["get","c"],{q}]"#))]);
+    for id in ["dong-sel", "dong-sel-line"] {
+        call(m, "setFilter", &[JsValue::from_str(id), json(&format!(r#"["==",["get","c"],{q}]"#))]);
+    }
     dom::set_text("map-prov-p", prov);
     dom::set_text("map-prov-n", name);
     if let Some(card) = by_id("map-prov") {
