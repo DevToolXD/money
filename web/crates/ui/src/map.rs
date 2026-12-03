@@ -250,7 +250,9 @@ fn add_provinces(m: &JsValue) {
         let add = |id: &str, ty: &str, src: &str, extra: &[(&str, JsValue)]| {
             let mut kv = vec![("id", JsValue::from_str(id)), ("type", JsValue::from_str(ty)), ("source", JsValue::from_str(src))];
             kv.extend(extra.iter().map(|(k, v)| (*k, v.clone())));
-            call(&m, "addLayer", &[dom::obj(&kv), before.clone()]);
+            // 칠하기·선은 3D 건물 아래에 깔아요 (건물이 앞을 가려요). 글씨만 건물 위에 둬요
+            let at = if ty != "symbol" && call(&m, "getLayer", &[JsValue::from_str("b3d")]).is_truthy() { JsValue::from_str("b3d") } else { before.clone() };
+            call(&m, "addLayer", &[dom::obj(&kv), at]);
         };
         let s = JsValue::from_str;
         let line = |w: &str, o: f64| dom::obj(&[("line-color", s("#000")), ("line-width", json(w)), ("line-opacity", o.into())]);
