@@ -2987,3 +2987,5 @@ html.kb-open .pl-form { scroll-padding: 12px 0; }
 .iv-land-card .ico-sq { color: #fff; }
 .iv-land-card .list { list-style: none; margin: 0; padding: 0; }
 .iv-land-card .row-main span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 로그인 화면 위에서도 설치 안내가 보이고 눌려요 (처음 온 사람은 모두 로그인 화면부터 봐요) */
+html:has(.login.is-open) .inst-bar { z-index: 120; bottom: calc(env(safe-area-inset-bottom, 0px) + 10px); background: rgba(255, 255, 255, 0.18); color: rgba(255, 255, 255, 0.85); }
