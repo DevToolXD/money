@@ -218,10 +218,26 @@ fn add_provinces(m: &JsValue) {
         if MAP.with(|x| x.borrow().is_none()) || call(&m, "getSource", &[JsValue::from_str("dong")]).is_truthy() {
             return;
         }
-        for (id, data) in [("dong", dong), ("border", border), ("plabel", label)] {
+        for (id, data) in [("dong", dong), ("border", border), ("plabel", label), ("grid", empty_fc()), ("cellsel", empty_fc())] {
             call(&m, "addSource", &[JsValue::from_str(id), dom::obj(&[("type", JsValue::from_str("geojson")), ("data", data)])]);
         }
         let before = first_label(&m);
+        // 구역 격자는 바다 층 아래에 깔아요: 바다가 덮어서 땅 위에만 보여요
+        let under_water = if call(&m, "getLayer", &[JsValue::from_str("water")]).is_truthy() { JsValue::from_str("water") } else { before.clone() };
+        call(
+            &m,
+            "addLayer",
+            &[
+                dom::obj(&[
+                    ("id", JsValue::from_str("grid-line")),
+                    ("type", JsValue::from_str("line")),
+                    ("source", JsValue::from_str("grid")),
+                    ("minzoom", GRID_Z.into()),
+                    ("paint", dom::obj(&[("line-color", JsValue::from_str("#000")), ("line-width", json(r#"["interpolate",["linear"],["zoom"],12,0.35,16,0.9]"#)), ("line-opacity", 0.5.into())])),
+                ]),
+                under_water,
+            ],
+        );
         let add = |id: &str, ty: &str, src: &str, extra: &[(&str, JsValue)]| {
             let mut kv = vec![("id", JsValue::from_str(id)), ("type", JsValue::from_str(ty)), ("source", JsValue::from_str(src))];
             kv.extend(extra.iter().map(|(k, v)| (*k, v.clone())));
@@ -235,9 +251,12 @@ fn add_provinces(m: &JsValue) {
         // 누르기만 받는 투명한 땅 (색은 칠하지 않아요)
         add("dong-hit", "fill", "dong", &[("paint", dom::obj(&[("fill-color", s("#000")), ("fill-opacity", 0.0.into())]))]);
         add("dong-sel", "fill", "dong", &[("filter", json(r#"["==",["get","c"],""]"#)), ("paint", dom::obj(&[("fill-color", s("#000")), ("fill-opacity", 0.14.into())]))]);
-        add("dong-line", "line", "dong", &[("paint", line(r#"["interpolate",["linear"],["zoom"],6,0.15,9,0.4,13,1]"#, 0.75))]);
-        add("dist-line", "line", "border", &[("filter", json(r#"["==",["get","l"],"d"]"#)), ("paint", line(r#"["interpolate",["linear"],["zoom"],6,0.5,12,1.6]"#, 0.9))]);
+        // 작은 경계는 멀리서는 안 보여요: 읍·면·동은 8.5부터, 시·군·구는 6.5부터, 시·도는 늘
+        add("dong-line", "line", "dong", &[("minzoom", DONG_Z.into()), ("paint", line(r#"["interpolate",["linear"],["zoom"],8.5,0.3,13,1]"#, 0.75))]);
+        add("dist-line", "line", "border", &[("filter", json(r#"["==",["get","l"],"d"]"#)), ("minzoom", 6.5.into()), ("paint", line(r#"["interpolate",["linear"],["zoom"],6.5,0.5,12,1.6]"#, 0.9))]);
         add("prov-line", "line", "border", &[("filter", json(r#"["==",["get","l"],"p"]"#)), ("paint", line(r#"["interpolate",["linear"],["zoom"],5,1,12,2.6]"#, 1.0))]);
+        add("cell-sel", "fill", "cellsel", &[("paint", dom::obj(&[("fill-color", s("#000")), ("fill-opacity", 0.22.into())]))]);
+        add("cell-sel-line", "line", "cellsel", &[("paint", line("2", 1.0))]);
         add("dong-sel-line", "line", "dong", &[("filter", json(r#"["==",["get","c"],""]"#)), ("paint", line(r#"["interpolate",["linear"],["zoom"],6,1.5,13,3]"#, 1.0))]);
         add("prov-label", "symbol", "plabel", &[("filter", json(r#"["==",["get","l"],"p"]"#)), ("maxzoom", 8.6.into()), ("layout", text(r#"["interpolate",["linear"],["zoom"],5,11,8.6,15]"#)), ("paint", ink())]);
         add("dist-label", "symbol", "plabel", &[("filter", json(r#"["==",["get","l"],"d"]"#)), ("minzoom", 8.6.into()), ("maxzoom", 11.6.into()), ("layout", text(r#"["interpolate",["linear"],["zoom"],8.6,10,11.6,14]"#)), ("paint", ink())]);
@@ -248,23 +267,105 @@ fn add_provinces(m: &JsValue) {
             let hits = call(&m2, "queryRenderedFeatures", &[get(&e, "point"), dom::obj(&[("layers", json(r#"["dong-hit"]"#))])]);
             let pr = js_sys::Array::from(&hits).iter().next().map(|f| get(&f, "properties"));
             let g = |k: &str| pr.as_ref().and_then(|p| get(p, k).as_string()).unwrap_or_default();
-            select_province(&m2, &g("c"), &format!("{} {}", g("p"), g("d")), &g("n"));
+            let code = g("c");
+            let zoom = call(&m2, "getZoom", &[]).as_f64().unwrap_or(0.0);
+            if !code.is_empty() && zoom >= GRID_Z {
+                // 가까이서 누르면 그 자리의 구역(약 500m 칸)을 골라요
+                let ll = get(&e, "lngLat");
+                let (lo, la) = (get(&ll, "lng").as_f64().unwrap_or(0.0), get(&ll, "lat").as_f64().unwrap_or(0.0));
+                let (i, j) = cell_of(la, lo);
+                set_data(&m2, "cellsel", &cell_fc(i, j));
+                select_province(&m2, "", "", "");
+                show_card(&format!("{} {} {}", g("p"), g("d"), g("n")), &cell_name(i, j));
+            } else {
+                set_data(&m2, "cellsel", &empty_fc());
+                select_province(&m2, &code, &format!("{} {}", g("p"), g("d")), &g("n"));
+            }
         })
         .into_js_value();
         call(&m, "on", &[JsValue::from_str("click"), on_click]);
+        // 움직임이 끝날 때마다 보이는 곳의 격자만 새로 만들어요
+        let m4 = m.clone();
+        let on_move = Closure::<dyn FnMut()>::new(move || draw_grid(&m4)).into_js_value();
+        call(&m, "on", &[JsValue::from_str("moveend"), on_move]);
+        draw_grid(&m);
     });
 }
+/// 읍·면·동 경계가 보이기 시작하는 확대, 구역 격자가 보이기 시작하는 확대
+const DONG_Z: f64 = 8.5;
+const GRID_Z: f64 = 12.0;
+/// 구역 한 칸: 위도 0.0045도 × 경도 0.0056도 (한국에서 약 500m × 500m)
+const CELL_LAT: f64 = 0.0045;
+const CELL_LON: f64 = 0.0056;
+
+fn cell_of(lat: f64, lon: f64) -> (i64, i64) {
+    ((lat / CELL_LAT).floor() as i64, (lon / CELL_LON).floor() as i64)
+}
+/// 구역 이름: 한국 남서쪽 끝(북위 33도, 동경 124도)에서 센 줄-칸 번호예요 (짧게 보이려고요)
+fn cell_name(i: i64, j: i64) -> String {
+    let (i0, j0) = cell_of(33.0, 124.0);
+    format!("구역 {}-{}", i - i0, j - j0)
+}
+fn empty_fc() -> JsValue {
+    json(r#"{"type":"FeatureCollection","features":[]}"#)
+}
+fn set_data(m: &JsValue, src: &str, data: &JsValue) {
+    let s = call(m, "getSource", &[JsValue::from_str(src)]);
+    if s.is_truthy() {
+        call(&s, "setData", &[data.clone()]);
+    }
+}
+/// 구역 한 칸의 네모
+fn cell_fc(i: i64, j: i64) -> JsValue {
+    let (a, b) = (i as f64 * CELL_LAT, j as f64 * CELL_LON);
+    let (c, d) = (a + CELL_LAT, b + CELL_LON);
+    json(&format!(r#"{{"type":"FeatureCollection","features":[{{"type":"Feature","properties":{{}},"geometry":{{"type":"Polygon","coordinates":[[[{b},{a}],[{d},{a}],[{d},{c}],[{b},{c}],[{b},{a}]]]}}}}]}}"#))
+}
+/// 보이는 곳(조금 넉넉히)에만 구역 격자 선을 만들어요. 멀리 있으면 비워요 (계산·그리기를 아껴요)
+fn draw_grid(m: &JsValue) {
+    let zoom = call(m, "getZoom", &[]).as_f64().unwrap_or(0.0);
+    if zoom < GRID_Z - 0.3 {
+        return set_data(m, "grid", &empty_fc());
+    }
+    let b = call(m, "getBounds", &[]);
+    let n = |v: JsValue| v.as_f64().unwrap_or(0.0);
+    let (w, s, e, nn) = (n(call(&b, "getWest", &[])), n(call(&b, "getSouth", &[])), n(call(&b, "getEast", &[])), n(call(&b, "getNorth", &[])));
+    let (pw, ph) = ((e - w) * 0.3, (nn - s) * 0.3);
+    let (i0, j0) = cell_of(s - ph, w - pw);
+    let (i1, j1) = cell_of(nn + ph, e + pw);
+    // 너무 많으면(기울여서 멀리까지 보일 때) 그리지 않아요
+    if (i1 - i0) * (j1 - j0) > 40_000 {
+        return set_data(m, "grid", &empty_fc());
+    }
+    let (y0, y1) = (i0 as f64 * CELL_LAT, (i1 + 1) as f64 * CELL_LAT);
+    let (x0, x1) = (j0 as f64 * CELL_LON, (j1 + 1) as f64 * CELL_LON);
+    let mut lines = Vec::new();
+    for i in i0..=i1 + 1 {
+        let y = i as f64 * CELL_LAT;
+        lines.push(format!("[[{x0},{y}],[{x1},{y}]]"));
+    }
+    for j in j0..=j1 + 1 {
+        let x = j as f64 * CELL_LON;
+        lines.push(format!("[[{x},{y0}],[{x},{y1}]]"));
+    }
+    let fc = format!(r#"{{"type":"FeatureCollection","features":[{{"type":"Feature","properties":{{}},"geometry":{{"type":"MultiLineString","coordinates":[{}]}}}}]}}"#, lines.join(","));
+    set_data(m, "grid", &json(&fc));
+}
+fn show_card(small: &str, big: &str) {
+    dom::set_text("map-prov-p", small);
+    dom::set_text("map-prov-n", big);
+    if let Some(card) = by_id("map-prov") {
+        card.set_hidden(big.is_empty());
+    }
+}
+
 /// 읍·면·동 고르기 (코드가 빈 글이면 풀기): 옅게 칠하고 굵은 윤곽선, "시·도 시·군·구 / 읍·면·동" 카드를 보여줘요
 fn select_province(m: &JsValue, code: &str, prov: &str, name: &str) {
     let q = js_sys::JSON::stringify(&JsValue::from_str(code)).ok().and_then(|s| s.as_string()).unwrap_or_else(|| "\"\"".into());
     for id in ["dong-sel", "dong-sel-line"] {
         call(m, "setFilter", &[JsValue::from_str(id), json(&format!(r#"["==",["get","c"],{q}]"#))]);
     }
-    dom::set_text("map-prov-p", prov);
-    dom::set_text("map-prov-n", name);
-    if let Some(card) = by_id("map-prov") {
-        card.set_hidden(code.is_empty());
-    }
+    show_card(prov, if code.is_empty() { "" } else { name });
 }
 
 /// 3D 건물: Streets 스타일의 건물 자료(composite 소스의 building 층)에 높이를 줘서 세워요. 글씨 아래에 깔아요

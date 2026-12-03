@@ -6,8 +6,10 @@ const emu = fs.readFileSync(path.join(__dirname, '..', 'out', 'firebase.emu.js')
 const res = []; const ok = (n, v) => { res.push(!!v); console.log((v ? 'PASS ' : 'FAIL ') + n); };
 // 진짜 Mapbox 대신 3D 건물 하나만 있는 작은 스타일을 줘요
 const STYLE = { version: 8, sources: { g: { type: 'geojson', data: { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { h: 80 }, geometry: { type: 'Polygon', coordinates: [[[126.97, 37.56], [126.985, 37.56], [126.985, 37.57], [126.97, 37.57], [126.97, 37.56]]] } }] } } }, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#dde3ea' } }, { id: 'b3d', type: 'fill-extrusion', source: 'g', paint: { 'fill-extrusion-color': '#8899aa', 'fill-extrusion-height': ['get', 'h'] } }] };
-const open = async (b, status) => {
-  const page = await (await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, permissions: ['geolocation'], geolocation: { latitude: 37.5665, longitude: 126.978 } })).newPage();
+const open = async (b, status, last) => {
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, permissions: ['geolocation'], geolocation: { latitude: 37.5665, longitude: 126.978 } });
+  if (last) await ctx.addInitScript((v) => { try { localStorage.setItem('map-last', v); } catch (e) {} }, last);
+  const page = await ctx.newPage();
   const errs = []; page.on('pageerror', (e) => errs.push(e.message));
   await page.route('**/app/firebase.js*', (r) => r.fulfill({ contentType: 'text/javascript', body: emu }));
   await page.route('**/index.html*', async (r) => { const resp = await r.fetch(); const t = (await resp.text()).replace("connect-src 'self'", "connect-src 'self' http://127.0.0.1:*"); r.fulfill({ response: resp, body: t }); });
@@ -50,6 +52,11 @@ const open = async (b, status) => {
   ok('위치 버튼이 켜진 색', await p.evaluate(() => document.getElementById('map-loc').classList.contains('on')));
   ok('폰 화면 밀도는 2배까지만 그려요', await p.evaluate(() => { const c = document.querySelector('#map-view canvas'); return c.width <= c.clientWidth * 2; }));
   ok('페이지 오류 없음', errs.length === 0);
+  // 가까이(확대 13) 가면 약 500m 구역 칸으로 골라요
+  const { page: z } = await open(b, 200, '37.56650,126.97800,13.00,0.0,0.0');
+  await z.mouse.click(195, 300); await z.waitForTimeout(800);
+  ok('가까이서 누르면 구역 칸을 골라요', ((await z.textContent('#map-prov-n')) || '').startsWith('구역 ') && ((await z.textContent('#map-prov-p')) || '').includes('서울특별시'));
+  await z.screenshot({ path: path.join(__dirname, 'shots', 'map-cell.png') });
   const { page: q } = await open(b, 401);
   ok('토큰이 틀리면 까닭을 보여줘요', !(await q.isHidden('#map-empty')) && ((await q.textContent('#map-empty')) || '').includes('토큰이 맞지 않아요'));
   await b.close();

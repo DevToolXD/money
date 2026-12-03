@@ -2413,8 +2413,11 @@ button:active, .row:active, .chat-row:active, .sns-p:active, .rk-row:active, .rk
 /* 고른 프로빈스 이름 카드 (탭 바 위) */
 .map-prov { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(var(--bar-h) + env(safe-area-inset-bottom, 0px) + 28px); width: auto; height: auto; padding: 12px 22px; border-radius: 22px; font-size: 18px; color: var(--text-primary, #111); }
 .map-prov[hidden] { display: none; }
+/* left:50%면 폭이 화면 반으로 줄어서 글이 삐져나가요. 글 길이만큼 넓혀요 */
+.map-prov { width: max-content; max-width: calc(100vw - 32px); box-sizing: border-box; }
 .map-prov { display: grid; justify-items: center; gap: 2px; }
 .map-prov small { font-size: 13px; opacity: .65; }
+.map-prov small, .map-prov b { white-space: nowrap; max-width: calc(100vw - 76px); overflow: hidden; text-overflow: ellipsis; }
 /* 내 위치: 파란 점 + 퍼지는 고리 */
 .map-me { width: 20px; height: 20px; border-radius: 50%; background: #0a7cff; border: 3px solid #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, .35); position: relative; }
 .map-me::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; background: rgba(10, 124, 255, .35); animation: map-me-pulse 2s ease-out infinite; }
