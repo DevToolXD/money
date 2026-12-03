@@ -355,11 +355,24 @@ async fn wear(k: String, on: bool) {
         Err(e) => crate::shell::toast(&format!("바꾸지 못했어요. {}", cloud::why(&e.code))),
     }
 }
+thread_local! {
+    /// 인벤에서 보는 탭: 프레임이 아니면 땅
+    static INV_LAND: Cell<bool> = const { Cell::new(false) };
+}
 fn paint_inv() {
     let Some(root) = by_id("inv-root") else { return };
     set_me_photo();
     if !cloud::signed_in() {
         return dom::set_html_if(&root, r#"<p class="sns-empty">로그인하면 인벤을 볼 수 있어요</p>"#);
+    }
+    let land = INV_LAND.get();
+    let tabs = format!(
+        r#"<div class="sh-chips iv-tabs"><button type="button" class="sh-chip{}" data-act="tab" data-tab="frame">프레임</button><button type="button" class="sh-chip{}" data-act="tab" data-tab="land">땅</button></div>"#,
+        if land { "" } else { " on" },
+        if land { " on" } else { "" }
+    );
+    if land {
+        return dom::set_html_if(&root, &format!("{tabs}{}", crate::map::inv_lands_html()));
     }
     let now: Vec<String> = my_gear().into_iter().filter(|k| has(k)).collect();
     let bag = BAG.with(|b| b.borrow().clone());
@@ -379,7 +392,7 @@ fn paint_inv() {
     dom::set_html_if(
         &root,
         &format!(
-            r#"<div class="card iv-hero">{}<p>{}</p></div><h2 class="section-title">내 프레임 <small class="iv-n">{}개</small></h2>{}"#,
+            r#"{tabs}<div class="card iv-hero">{}<p>{}</p></div><h2 class="section-title">내 프레임 <small class="iv-n">{}개</small></h2>{}"#,
             me_avatar(&now.join(","), "xl"),
             if names.is_empty() { "걸고 있는 프레임이 없어요".to_string() } else { format!("<b>{}</b> 걸고 있어요", esc(&names.join(" · "))) },
             bag.len(),
@@ -397,6 +410,10 @@ pub fn open_inv() {
     if cloud::signed_in() {
         spawn_local(async {
             load_bag().await;
+            paint_inv();
+        });
+        spawn_local(async {
+            crate::map::load_mine().await;
             paint_inv();
         });
     }
@@ -531,6 +548,16 @@ fn bind_once() {
             match dom::data(&b, "act").as_str() {
                 "wear" => spawn_local(wear(dom::data(&b, "item"), true)),
                 "off" => spawn_local(wear(dom::data(&b, "item"), false)),
+                "tab" => {
+                    INV_LAND.set(dom::data(&b, "tab") == "land");
+                    dom::vibrate(5);
+                    paint_inv();
+                    spawn_local(async {
+                        crate::map::load_mine().await;
+                        paint_inv();
+                    });
+                }
+                "land" => crate::map::show_cell(dom::js_number(&dom::data(&b, "i")) as i64, dom::js_number(&dom::data(&b, "j")) as i64),
                 _ => {}
             }
         });

@@ -18,6 +18,9 @@ const open = async (b, status, last) => {
     : r.fulfill({ status: status === 200 ? 404 : status, contentType: 'application/json', body: '{"message":"x"}' })));
   await page.route('https://events.mapbox.com/**', (r) => r.fulfill({ status: 204, body: '' }));
   await page.goto('http://127.0.0.1:8765/index.html'); await page.waitForTimeout(3000);
+  // 로그인하지 않으면 로그인 화면만 보여요: 가입하고 들어가요
+  await page.evaluate((u) => window.cloud.signUp(u, 'abc123', '지도'), 'mp' + Math.random().toString(36).slice(2, 8));
+  await page.reload(); await page.waitForTimeout(4000);
   // 관리 탭에서 넣은 토큰이 있는 셈 쳐요
   await page.evaluate(() => { window.cloud.mapboxGet = async () => 'pk.eyJ1IjoidGVzdHRlc3R0ZXN0IiwiYSI6ImFiYyJ9.AbCdEfGhIjKlMnOp'; });
   await page.evaluate(() => document.querySelector('.tabbar .tab[data-tab="map"]').click());

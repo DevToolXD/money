@@ -2973,3 +2973,17 @@ html[data-theme="dark"] .pf-card.lg-card, html[data-theme="dark"] .note-banner {
 html.kb-open .sns-sheet .sns-panel, html.kb-open .sns-sheet .sns-panel.tall, html.kb-open .pl-panel { height: calc(100% - var(--safe-top, 0px) - 12px); max-height: calc(100% - var(--safe-top, 0px) - 12px); margin-bottom: 6px; }
 html.kb-open #tr-prev .sns-pv, html.kb-open #pl-prev .sns-pv { height: 96px; }
 html.kb-open .pl-form { scroll-padding: 12px 0; }
+/* 로그인하지 않았으면 로그인 화면만 (닫기 단추 없음) */
+#login-close[hidden] { display: none; }
+/* 인벤: 프레임·땅 탭 */
+.iv-tabs { padding: 0 var(--gutter, 16px) 14px; }
+.card.iv-land-hero { display: grid; justify-items: center; gap: 6px; margin: 0 var(--gutter, 16px) 8px; padding: 28px 16px 22px; text-align: center; }
+.iv-land-ic { width: 60px; height: 60px; border-radius: 50%; display: grid; place-items: center; background: rgba(10, 124, 255, 0.12); color: #0a7cff; margin-bottom: 6px; }
+.iv-land-ic svg { width: 30px; height: 30px; }
+.iv-land-n { font-size: 36px; line-height: 40px; font-weight: 800; letter-spacing: -0.02em; color: var(--text-primary); }
+.card.iv-land-hero p { margin: 0; font-size: 15px; color: var(--text-secondary); }
+.card.iv-land-card { margin: 0 var(--gutter, 16px) 24px; overflow: hidden; }
+.iv-land-card .row { text-align: left; }
+.iv-land-card .ico-sq { color: #fff; }
+.iv-land-card .list { list-style: none; margin: 0; padding: 0; }
+.iv-land-card .row-main span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

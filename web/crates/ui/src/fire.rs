@@ -1546,6 +1546,20 @@ async fn land_list(blks: JsValue) -> R {
         .into())
 }
 
+/// 내 땅 모두 (인벤의 땅 탭, 300개까지)
+async fn land_mine() -> R {
+    let uid = uid_of()?;
+    let snap = rethrow(get_docs(q(c(&["lands"]), vec![w(s("owner"), "==", s(&uid)), lim(300.0)])).await)?;
+    Ok(docs(&snap)
+        .iter()
+        .map(|dd| {
+            let x = data(dd);
+            o(&[("id", get(dd, "id")), ("i", get(&x, "i")), ("j", get(&x, "j")), ("area", get(&x, "area")), ("price", get(&x, "price")), ("back", get(&x, "back")), ("at", n(ms(&get(&x, "at"))))])
+        })
+        .collect::<js_sys::Array>()
+        .into())
+}
+
 /* ---------- 공모전 ---------- */
 async fn contest_list() -> R {
     let snap = rethrow(get_docs(q(c(&["contests"]), vec![order("at", Some("desc")), lim(20.0)])).await)?;
@@ -2127,6 +2141,7 @@ fn build() -> js_sys::Object {
     am!(api, "landBuy", |a| land_buy(sa(&a[0]), num(&a[1]), num(&a[2]), sa(&a[3])).await);
     am!(api, "landSell", |a| land_sell(sa(&a[0])).await);
     am!(api, "landList", |a| land_list(a[0].clone()).await);
+    am!(api, "landMine", |_a| land_mine().await);
     am!(api, "giphyGet", |_a| {
         let sn = get_doc(d(&["meta", "giphy"])).await?;
         Ok(if exists(&sn) { get(&data(&sn), "key") } else { s("") })

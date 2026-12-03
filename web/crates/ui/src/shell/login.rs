@@ -17,6 +17,8 @@ thread_local! {
     static SIGNUP: Cell<bool> = const { Cell::new(false) };
     static WARNED: Cell<bool> = const { Cell::new(false) };
     static LOGIN_ON: Cell<bool> = const { Cell::new(false) };
+    /// 로그인하지 않았으면 로그인 화면만 보여줘요 (닫을 수 없어요)
+    static GATE: Cell<bool> = const { Cell::new(false) };
     static SLIDE: Cell<usize> = const { Cell::new(0) };
     static SLIDE_T: Cell<i32> = const { Cell::new(0) };
     static HIDE_T: Cell<i32> = const { Cell::new(0) };
@@ -98,6 +100,9 @@ fn set_mode(on: bool, animate: bool) {
 
 pub fn show_login(on: bool) {
     let Some(login) = by_id("login") else { return };
+    if !on && GATE.get() {
+        return;
+    }
     LOGIN_ON.set(on);
     paint_status();
     win().clear_interval_with_handle(SLIDE_T.get());
@@ -299,6 +304,15 @@ pub fn render_auth(c: &JsValue) {
         if let Some(s) = screen(name) {
             dom::toggle(&s, "guest", !signed);
         }
+    }
+    // 로그인하지 않았으면 다른 화면 없이 로그인 화면만 떠요 (닫기 단추도 없어요)
+    let was_gated = GATE.replace(!signed);
+    dom::set_hidden("login-close", !signed);
+    if !signed && !LOGIN_ON.get() {
+        show_login(true);
+    } else if signed && was_gated && LOGIN_ON.get() {
+        // 연결해 보니 로그인돼 있었어요 (이 기기에 기록이 없었을 뿐): 로그인 화면을 걷어요
+        show_login(false);
     }
     dom::set_hidden("auth-card", signed);
     dom::set_hidden("auth-row", !signed);

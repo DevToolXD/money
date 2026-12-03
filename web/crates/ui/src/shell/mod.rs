@@ -330,6 +330,38 @@ fn make_ctx() -> Ctx {
 
 /* ---------- 탭 바와 뒤 화면 사진 ---------- */
 
+/// 탭 화면을 열어요 (탭을 바꿀 때, 그리고 인벤 같은 화면에서 선택돼 있던 탭을 다시 누를 때)
+fn open_tab(name: &str) {
+    let name = name.to_string();
+    show_screen(&name);
+    // 새 화면의 내용이 아래에서 살짝 떠오르며 나타나요 (불러오는 모습이 툭툭 보이지 않게)
+    if let Some(sc) = screen(&name) {
+        dom::reveal(&sc);
+    }
+    crate::chat::leave(&name);
+    crate::reel_comments::close();
+    crate::shop::leave();
+
+    set_title(&name);
+    if let Some(sc) = screen(&name) {
+        update_chrome(&sc);
+    }
+    match name.as_str() {
+        "money" => crate::money::render(),
+        "ranking" => ranking::load(false),
+        "untitled3" => crate::sns::open(),
+        "trade" => crate::trade::open(),
+        "map" => crate::map::open(),
+        "shop" => crate::shop::open(),
+        "game" => crate::game::open(),
+        "play" => crate::play::open(),
+        _ => {}
+    }
+    invoke(&backdrop(), "setActive", &[JsValue::from_str(&name)]);
+    invoke(&tabbar(), "requestRender", &[]);
+}
+
+
 fn setup_tabbar(first: &str) {
     let Some(nav) = nav() else { return };
     let params = web_sys::UrlSearchParams::new_with_str(&win().location().search().unwrap_or_default()).ok();
@@ -362,38 +394,14 @@ fn setup_tabbar(first: &str) {
         let d = Reflect::get(e, &JsValue::from_str("detail")).unwrap_or(JsValue::UNDEFINED);
         cloud::get(&cloud::get(&d, "tab"), "dataset").dyn_into::<Object>().ok().map(|ds| s(&cloud::get(&ds, "tab"))).unwrap_or_default()
     };
-    dom::on(&nav, "tabchange", move |e| {
-        let name = tab_of(&e);
-        show_screen(&name);
-        // 새 화면의 내용이 아래에서 살짝 떠오르며 나타나요 (불러오는 모습이 툭툭 보이지 않게)
-        if let Some(sc) = screen(&name) {
-            dom::reveal(&sc);
-        }
-        crate::chat::leave(&name);
-        crate::reel_comments::close();
-        crate::shop::leave();
-
-        set_title(&name);
-        if let Some(sc) = screen(&name) {
-            update_chrome(&sc);
-        }
-        match name.as_str() {
-            "money" => crate::money::render(),
-            "ranking" => ranking::load(false),
-            "untitled3" => crate::sns::open(),
-            "trade" => crate::trade::open(),
-            "map" => crate::map::open(),
-            "shop" => crate::shop::open(),
-            "game" => crate::game::open(),
-            "play" => crate::play::open(),
-            _ => {}
-        }
-        invoke(&backdrop(), "setActive", &[JsValue::from_str(&name)]);
-        invoke(&tabbar(), "requestRender", &[]);
-    });
+    dom::on(&nav, "tabchange", move |e| open_tab(&tab_of(&e)));
     // 이미 선택된 탭을 다시 누르면 맨 위로
     dom::on(&nav, "tabreselect", move |e| {
         let name = tab_of(&e);
+        // 탭은 선택돼 있지만 인벤·상점 같은 다른 화면을 보는 중이면 그 탭 화면으로 돌아가요
+        if !dom::screen_active(&name) {
+            return open_tab(&name);
+        }
         scroll_to_top(&name);
         if name == "ranking" {
             ranking::load(true);
