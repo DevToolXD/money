@@ -233,7 +233,7 @@ fn add_provinces(m: &JsValue) {
                     ("type", JsValue::from_str("line")),
                     ("source", JsValue::from_str("grid")),
                     ("minzoom", GRID_Z.into()),
-                    ("paint", dom::obj(&[("line-color", JsValue::from_str("#000")), ("line-width", json(r#"["interpolate",["linear"],["zoom"],12,0.35,16,0.9]"#)), ("line-opacity", 0.5.into())])),
+                    ("paint", dom::obj(&[("line-color", JsValue::from_str("#000")), ("line-width", json(r#"["interpolate",["linear"],["zoom"],13.5,0.35,17,0.9]"#)), ("line-opacity", 0.5.into())])),
                 ]),
                 under_water,
             ],
@@ -270,7 +270,7 @@ fn add_provinces(m: &JsValue) {
             let code = g("c");
             let zoom = call(&m2, "getZoom", &[]).as_f64().unwrap_or(0.0);
             if !code.is_empty() && zoom >= GRID_Z {
-                // 가까이서 누르면 그 자리의 구역(약 500m 칸)을 골라요
+                // 가까이서 누르면 그 자리의 구역(약 190m 칸)을 골라요
                 let ll = get(&e, "lngLat");
                 let (lo, la) = (get(&ll, "lng").as_f64().unwrap_or(0.0), get(&ll, "lat").as_f64().unwrap_or(0.0));
                 let (i, j) = cell_of(la, lo);
@@ -293,10 +293,10 @@ fn add_provinces(m: &JsValue) {
 }
 /// 읍·면·동 경계가 보이기 시작하는 확대, 구역 격자가 보이기 시작하는 확대
 const DONG_Z: f64 = 8.5;
-const GRID_Z: f64 = 12.0;
-/// 구역 한 칸: 위도 0.0045도 × 경도 0.0056도 (한국에서 약 500m × 500m)
-const CELL_LAT: f64 = 0.0045;
-const CELL_LON: f64 = 0.0056;
+const GRID_Z: f64 = 13.5;
+/// 구역 한 칸: 위도 0.0017도 × 경도 0.0021도 (한국에서 약 190m × 190m, 예전 500m 칸보다 넓이가 7분의 1)
+const CELL_LAT: f64 = 0.0017;
+const CELL_LON: f64 = 0.0021;
 
 fn cell_of(lat: f64, lon: f64) -> (i64, i64) {
     ((lat / CELL_LAT).floor() as i64, (lon / CELL_LON).floor() as i64)

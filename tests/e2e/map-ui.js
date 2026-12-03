@@ -52,8 +52,8 @@ const open = async (b, status, last) => {
   ok('위치 버튼이 켜진 색', await p.evaluate(() => document.getElementById('map-loc').classList.contains('on')));
   ok('폰 화면 밀도는 2배까지만 그려요', await p.evaluate(() => { const c = document.querySelector('#map-view canvas'); return c.width <= c.clientWidth * 2; }));
   ok('페이지 오류 없음', errs.length === 0);
-  // 가까이(확대 13) 가면 약 500m 구역 칸으로 골라요
-  const { page: z } = await open(b, 200, '37.56650,126.97800,13.00,0.0,0.0');
+  // 가까이(확대 14) 가면 약 190m 구역 칸으로 골라요
+  const { page: z } = await open(b, 200, '37.56650,126.97800,14.00,0.0,0.0');
   await z.mouse.click(195, 300); await z.waitForTimeout(800);
   ok('가까이서 누르면 구역 칸을 골라요', ((await z.textContent('#map-prov-n')) || '').startsWith('구역 ') && ((await z.textContent('#map-prov-p')) || '').includes('서울특별시'));
   await z.screenshot({ path: path.join(__dirname, 'shots', 'map-cell.png') });
