@@ -242,7 +242,7 @@ fn add_provinces(m: &JsValue) {
                     ("type", JsValue::from_str("line")),
                     ("source", JsValue::from_str("grid")),
                     ("minzoom", GRID_Z.into()),
-                    ("paint", dom::obj(&[("line-color", JsValue::from_str("#000")), ("line-width", json(r#"["interpolate",["linear"],["zoom"],13.5,0.35,17,0.9]"#)), ("line-opacity", 0.5.into())])),
+                    ("paint", dom::obj(&[("line-color", JsValue::from_str("#000")), ("line-width", json(r#"["interpolate",["linear"],["zoom"],13.5,0.7,17,1.5]"#)), ("line-opacity", 0.85.into())])),
                 ]),
                 under_water,
             ],
@@ -261,12 +261,12 @@ fn add_provinces(m: &JsValue) {
         add("dong-hit", "fill", "dong", &[("paint", dom::obj(&[("fill-color", s("#000")), ("fill-opacity", 0.0.into())]))]);
         add("dong-sel", "fill", "dong", &[("filter", json(r#"["==",["get","c"],""]"#)), ("paint", dom::obj(&[("fill-color", s("#000")), ("fill-opacity", 0.14.into())]))]);
         // 작은 경계는 멀리서는 안 보여요: 읍·면·동은 8.5부터, 시·군·구는 6.5부터, 시·도는 늘
-        add("dong-line", "line", "dong", &[("minzoom", DONG_Z.into()), ("paint", line(r#"["interpolate",["linear"],["zoom"],8.5,0.3,13,1]"#, 0.75))]);
+        add("dong-line", "line", "dong", &[("minzoom", DONG_Z.into()), ("paint", line(r#"["interpolate",["linear"],["zoom"],8.5,0.5,13,1.4,17,2]"#, 0.95))]);
         add("dist-line", "line", "border", &[("filter", json(r#"["==",["get","l"],"d"]"#)), ("minzoom", 6.5.into()), ("paint", line(r#"["interpolate",["linear"],["zoom"],6.5,0.5,12,1.6]"#, 0.9))]);
         add("prov-line", "line", "border", &[("filter", json(r#"["==",["get","l"],"p"]"#)), ("paint", line(r#"["interpolate",["linear"],["zoom"],5,1,12,2.6]"#, 1.0))]);
         // 주인 있는 땅: 내 땅은 파랗게, 남의 땅은 옅은 회색으로 칠하고 가까이 가면 주인 이름이 보여요
         add("owned-fill", "fill", "owned", &[("paint", dom::obj(&[("fill-color", json(r##"["case",["get","me"],"#0a7cff","#000"]"##)), ("fill-opacity", json(r#"["case",["get","me"],0.26,0.12]"#))]))]);
-        add("owned-line", "line", "owned", &[("paint", dom::obj(&[("line-color", json(r##"["case",["get","me"],"#0a7cff","#000"]"##)), ("line-width", 1.2.into()), ("line-opacity", 0.8.into())]))]);
+        add("owned-line", "line", "owned", &[("paint", dom::obj(&[("line-color", json(r##"["case",["get","me"],"#0a7cff","#000"]"##)), ("line-width", 2.0.into()), ("line-opacity", 1.0.into())]))]);
         add("cell-sel", "fill", "cellsel", &[("paint", dom::obj(&[("fill-color", s("#000")), ("fill-opacity", 0.22.into())]))]);
         add("cell-sel-line", "line", "cellsel", &[("paint", line("2", 1.0))]);
         add("dong-sel-line", "line", "dong", &[("filter", json(r#"["==",["get","c"],""]"#)), ("paint", line(r#"["interpolate",["linear"],["zoom"],6,1.5,13,3]"#, 1.0))]);
