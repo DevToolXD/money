@@ -1507,30 +1507,118 @@ async fn presence_list() -> R {
 }
 
 /* ---------- 땅 (지도 탭의 구역 칸) ---------- */
-/// 땅 사기: 땅 문서를 만들고 지갑에서 값만큼 빼요 (한 묶음, firestore.rules의 lands·'land') (id = "줄_칸", 돌려받는 값은 산 값의 절반 내림)
+/// 가진 땅 수 (landCount/{uid}.n, 없으면 0)
+async fn land_n(uid: &str) -> Result<f64, JsValue> {
+    let sn = rethrow(get_doc(d(&["landCount", uid])).await)?;
+    Ok(if exists(&sn) { num(&get(&data(&sn), "n")) } else { 0.0 })
+}
+/// 땅 사기: 땅 문서를 만들고 지갑에서 값만큼 빼요 (한 묶음, firestore.rules의 lands·'land'). 한 칸 100 멸공, 돌려받는 값은 절반 (id = "줄_칸")
 async fn land_buy(id: String, area: f64, price: f64, name: String) -> R {
     let uid = uid_of()?;
     let mut ij = id.split('_').map(|x| x.parse::<f64>().unwrap_or(0.0));
     let (i, j) = (ij.next().unwrap_or(0.0), ij.next().unwrap_or(0.0));
     let back = (price / 2.0).floor();
+    let cnt = land_n(&uid).await?;
     let b = batch();
     m(&b, "set", &[d(&["lands", &id]), o(&[("owner", s(&uid)), ("name", s(&name)), ("i", n(i)), ("j", n(j)), ("blk", n((i / 16.0).floor() * 10000.0 + (j / 16.0).floor())), ("area", n(area)), ("price", n(price)), ("back", n(back)), ("at", ts())])])?;
+    m(&b, "set", &[d(&["landCount", &uid]), o(&[("n", n(cnt + 1.0))])])?;
     m(&b, "update", &[wallet_ref()?, o(&[("bal", inc(-price)), ("wt", ts()), ("op", o(&[("kind", s("land")), ("cid", s(&id))]))])])?;
     rethrow(commit(&b).await)?;
     Ok(JsValue::UNDEFINED)
 }
-/// 땅 팔기: 땅 문서를 지우고 산 값의 절반(back)을 돌려받아요 (돌려받는 값은 서버의 땅 문서에서 읽어요)
+/// 땅 팔기: 땅 문서를 지우고 나라가 절반(back)을 돌려줘요 (돌려받는 값은 서버의 땅 문서에서 읽어요)
 async fn land_sell(id: String) -> R {
+    let uid = uid_of()?;
     let sn = rethrow(get_doc(d(&["lands", &id])).await)?;
     if !exists(&sn) {
         return Err(o(&[("code", s("not-found")), ("message", s("이미 팔린 땅이에요"))]));
     }
     let back = num(&get(&data(&sn), "back"));
+    let cnt = land_n(&uid).await?;
     let b = batch();
     m(&b, "delete", &[d(&["lands", &id])])?;
+    m(&b, "set", &[d(&["landCount", &uid]), o(&[("n", n(if cnt > 0.0 { cnt - 1.0 } else { 0.0 }))])])?;
     m(&b, "update", &[wallet_ref()?, o(&[("bal", inc(back)), ("wt", ts()), ("op", o(&[("kind", s("sell")), ("cid", s(&id))]))])])?;
     rethrow(commit(&b).await)?;
     Ok(n(back))
+}
+/// 내 땅을 거래 탭에 올리기 (ask >= 1) 또는 내리기 (ask = 0)
+async fn land_ask(id: String, ask: f64) -> R {
+    let v = if ask >= 1.0 { n(ask) } else { f("deleteField", &[])? };
+    rethrow(update_doc(d(&["lands", &id]), o(&[("ask", v)])).await)?;
+    Ok(JsValue::UNDEFINED)
+}
+/// 거래 탭에 올라온 땅 (싼 것부터 40개)
+async fn land_ask_list() -> R {
+    let snap = rethrow(get_docs(q(c(&["lands"]), vec![w(s("ask"), ">", n(0.0)), order("ask", Some("asc")), lim(40.0)])).await)?;
+    Ok(docs(&snap)
+        .iter()
+        .map(|dd| {
+            let x = data(dd);
+            o(&[("id", get(dd, "id")), ("i", get(&x, "i")), ("j", get(&x, "j")), ("owner", get(&x, "owner")), ("name", get(&x, "name")), ("area", get(&x, "area")), ("ask", get(&x, "ask"))])
+        })
+        .collect::<js_sys::Array>()
+        .into())
+}
+/// 사람끼리 땅 사기: 땅 주인이 내가 되고, 대금은 보관 문서(landPay)로 파는 사람에게 가요. 땅 수도 같은 묶음에서 바뀌어요
+async fn land_trade(id: String) -> R {
+    let uid = uid_of()?;
+    let sn = rethrow(get_doc(d(&["lands", &id])).await)?;
+    if !exists(&sn) {
+        return Err(o(&[("code", s("not-found")), ("message", s("이미 없어진 땅이에요"))]));
+    }
+    let x = data(&sn);
+    let (ask, seller) = (num(&get(&x, "ask")), get(&x, "owner").as_string().unwrap_or_default());
+    if ask < 1.0 {
+        return Err(o(&[("code", s("not-found")), ("message", s("이미 팔렸거나 내려간 땅이에요"))]));
+    }
+    let (mine, theirs) = (land_n(&uid).await?, land_n(&seller).await?);
+    let pay = new_id(c(&["landPay"]));
+    let name = get(&data(&rethrow(get_doc(d(&["profiles", &uid])).await)?), "name");
+    let b = batch();
+    m(&b, "update", &[d(&["lands", &id]), o(&[("owner", s(&uid)), ("name", name), ("ask", f("deleteField", &[])?)])])?;
+    m(&b, "set", &[pay.clone(), o(&[("from", s(&uid)), ("to", s(&seller)), ("land", s(&id)), ("amount", n(ask)), ("done", false.into()), ("at", ts())])])?;
+    m(&b, "set", &[d(&["landCount", &uid]), o(&[("n", n(mine + 1.0))])])?;
+    m(&b, "set", &[d(&["landCount", &seller]), o(&[("n", n(if theirs > 0.0 { theirs - 1.0 } else { 0.0 }))])])?;
+    m(&b, "update", &[wallet_ref()?, o(&[("bal", inc(-ask)), ("wt", ts()), ("op", o(&[("kind", s("lbuy")), ("cid", s(&id)), ("pid", get(&pay, "id"))]))])])?;
+    rethrow(commit(&b).await)?;
+    Ok(n(ask))
+}
+/// 내가 판 땅의 아직 안 받은 대금 (30개까지)
+async fn land_pays() -> R {
+    let snap = rethrow(get_docs(q(c(&["landPay"]), vec![w(s("to"), "==", s(&uid_of()?)), lim(30.0)])).await)?;
+    Ok(docs(&snap)
+        .iter()
+        .filter(|dd| get(&data(dd), "done") != JsValue::TRUE)
+        .map(|dd| {
+            let x = data(dd);
+            o(&[("id", get(dd, "id")), ("land", get(&x, "land")), ("amount", get(&x, "amount"))])
+        })
+        .collect::<js_sys::Array>()
+        .into())
+}
+async fn land_pay_claim(pid: String) -> R {
+    let pr = d(&["landPay", &pid]);
+    let sn = rethrow(get_doc(pr.clone()).await)?;
+    let amount = num(&get(&data(&sn), "amount"));
+    let b = batch();
+    m(&b, "update", &[pr, o(&[("done", true.into())])])?;
+    m(&b, "update", &[wallet_ref()?, o(&[("bal", inc(amount)), ("wt", ts()), ("op", o(&[("kind", s("lclaim")), ("cid", s("")), ("pid", s(&pid))]))])])?;
+    rethrow(commit(&b).await)?;
+    Ok(n(amount))
+}
+/// 땅 많은 순위 (30명)
+async fn land_ranks() -> R {
+    let snap = rethrow(get_docs(q(c(&["landCount"]), vec![order("n", Some("desc")), lim(30.0)])).await)?;
+    Ok(docs(&snap)
+        .iter()
+        .filter(|dd| num(&get(&data(dd), "n")) > 0.0)
+        .map(|dd| o(&[("uid", get(dd, "id")), ("n", get(&data(dd), "n"))]))
+        .collect::<js_sys::Array>()
+        .into())
+}
+async fn land_count_me() -> R {
+    Ok(n(land_n(&uid_of()?).await?))
 }
 /// 보이는 줄(i0~i1) 안의 땅들 (300개까지)
 /// 보이는 곳의 땅: 16×16칸 묶음 번호(blk) 30개까지 한 번에 찾아요
@@ -1540,7 +1628,7 @@ async fn land_list(blks: JsValue) -> R {
         .iter()
         .map(|dd| {
             let x = data(dd);
-            o(&[("id", get(dd, "id")), ("i", get(&x, "i")), ("j", get(&x, "j")), ("owner", get(&x, "owner")), ("name", get(&x, "name")), ("area", get(&x, "area")), ("price", get(&x, "price")), ("back", get(&x, "back"))])
+            o(&[("id", get(dd, "id")), ("i", get(&x, "i")), ("j", get(&x, "j")), ("owner", get(&x, "owner")), ("name", get(&x, "name")), ("area", get(&x, "area")), ("back", get(&x, "back")), ("ask", get(&x, "ask"))])
         })
         .collect::<js_sys::Array>()
         .into())
@@ -1554,7 +1642,7 @@ async fn land_mine() -> R {
         .iter()
         .map(|dd| {
             let x = data(dd);
-            o(&[("id", get(dd, "id")), ("i", get(&x, "i")), ("j", get(&x, "j")), ("area", get(&x, "area")), ("price", get(&x, "price")), ("back", get(&x, "back")), ("at", n(ms(&get(&x, "at"))))])
+            o(&[("id", get(dd, "id")), ("i", get(&x, "i")), ("j", get(&x, "j")), ("area", get(&x, "area")), ("price", get(&x, "price")), ("back", get(&x, "back")), ("ask", get(&x, "ask")), ("at", n(ms(&get(&x, "at"))))])
         })
         .collect::<js_sys::Array>()
         .into())
@@ -2142,6 +2230,13 @@ fn build() -> js_sys::Object {
     am!(api, "landSell", |a| land_sell(sa(&a[0])).await);
     am!(api, "landList", |a| land_list(a[0].clone()).await);
     am!(api, "landMine", |_a| land_mine().await);
+    am!(api, "landAsk", |a| land_ask(sa(&a[0]), num(&a[1])).await);
+    am!(api, "landAskList", |_a| land_ask_list().await);
+    am!(api, "landTrade", |a| land_trade(sa(&a[0])).await);
+    am!(api, "landPays", |_a| land_pays().await);
+    am!(api, "landPayClaim", |a| land_pay_claim(sa(&a[0])).await);
+    am!(api, "landRanks", |_a| land_ranks().await);
+    am!(api, "landCountMe", |_a| land_count_me().await);
     am!(api, "giphyGet", |_a| {
         let sn = get_doc(d(&["meta", "giphy"])).await?;
         Ok(if exists(&sn) { get(&data(&sn), "key") } else { s("") })

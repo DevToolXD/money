@@ -2989,3 +2989,24 @@ html.kb-open .pl-form { scroll-padding: 12px 0; }
 .iv-land-card .row-main span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* 로그인 화면 위에서도 설치 안내가 보이고 눌려요 (처음 온 사람은 모두 로그인 화면부터 봐요) */
 html:has(.login.is-open) .inst-bar { z-index: 120; bottom: calc(env(safe-area-inset-bottom, 0px) + 10px); background: rgba(255, 255, 255, 0.18); color: rgba(255, 255, 255, 0.85); }
+/* 랭킹: 멸공·땅 두 쪽을 옆으로 밀어 넘겨요 */
+.rk-tabs { padding: 0 var(--gutter, 16px) 14px; }
+.rk-pager { display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; align-items: flex-start; }
+.rk-pager::-webkit-scrollbar { display: none; }
+.rk-page { flex: none; width: 100%; min-width: 0; scroll-snap-align: start; scroll-snap-stop: always; }
+#rank-root[data-page="0"] #rk2-me, #rank-root[data-page="1"] #rk-me { display: none; }
+/* 거래 탭: 물건·땅 */
+.tr-tabs { padding: 0 var(--gutter, 16px) 12px; }
+.tl-card { margin: 0 var(--gutter, 16px) 18px; overflow: hidden; }
+.tl-card .list { list-style: none; margin: 0; padding: 0; }
+.tl-row { position: relative; display: flex; align-items: center; gap: 12px; padding: 12px 16px; min-height: 64px; }
+.tl-row + .tl-row::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; height: 0.5px; background: var(--hairline); }
+.tl-row .row-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.tl-row .row-main b { font-size: 16px; line-height: 21px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-row .row-main span { font-size: 13px; line-height: 18px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-in { flex: none; width: 92px; height: 36px; padding: 0 10px; border-radius: 10px; background: var(--bg-card-subtle, #f2f2f7); font-size: 15px; text-align: right; -webkit-user-select: text; user-select: text; }
+.tl-btn { flex: none; height: 36px; padding: 0 14px; border-radius: 18px; font-size: 14px; font-weight: 700; color: #0a7cff; background: rgba(10, 124, 255, 0.12); }
+.tl-btn.primary { color: #fff; background: #0a7cff; }
+.tl-ask { flex: none; font-size: 14px; font-weight: 700; color: #5b4fe0; }
+.tl-empty { margin: 0 var(--gutter, 16px) 18px; font-size: 14px; color: var(--text-secondary); text-align: center; }
+.tr-tabs + .pl-lead { margin-top: 0; }

@@ -17,7 +17,7 @@
 <meta name="apple-mobile-web-app-title" content="자본주의">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="stylesheet" href="app/tokens.css?v=2">
-<link rel="stylesheet" href="app/app.css?v=208">
+<link rel="stylesheet" href="app/app.css?v=209">
 <link rel="stylesheet" href="app/glass.css?v=1">
 </head>
 <body>
@@ -54,7 +54,8 @@
     </section>
     <section class="screen" id="screen-trade" data-screen="trade" data-title="거래" data-notitle aria-labelledby="title-trade">
       <header class="sns-head"><h1 id="title-trade">거래</h1></header>
-      <p class="pl-lead">바꾸고 싶은 물건을 올리고, 마음에 드는 글에 제안해 보세요. 물물교환도, 멸공으로 사고팔기도 돼요.</p>
+      <div class="sh-chips tr-tabs" id="trade-tabs"><button type="button" class="sh-chip on" data-tt="items">물건</button><button type="button" class="sh-chip" data-tt="land">땅</button></div>
+      <p class="pl-lead" id="trade-lead">바꾸고 싶은 물건을 올리고, 마음에 드는 글에 제안해 보세요. 물물교환도, 멸공으로 사고팔기도 돼요.</p>
       <div class="sns-feed" id="trade-feed" aria-label="거래 글"></div>
     </section>
     <section class="screen" id="screen-game" data-screen="game" data-title="게임" data-notitle aria-labelledby="title-game">
@@ -67,13 +68,25 @@
     </section>
     <section class="screen" id="screen-ranking" data-screen="ranking" data-title="랭킹" aria-labelledby="title-ranking">
       <div id="rank-guest"><h2 class="guest-title">로그인 하세요</h2><button class="btn primary js-open-login" type="button">로그인</button></div>
-      <div id="rank-root">
+      <div id="rank-root" data-page="0">
         <header class="large-title"><h1 id="title-ranking">랭킹</h1></header>
-        <p class="rk-sub">멸공을 가장 많이 가진 사람들이에요.</p>
-        <div class="rk-podium" id="rk-podium"></div>
-        <ul class="rk-list" id="rk-list"></ul>
-        <p class="rk-empty" id="rk-empty" hidden></p>
+        <div class="sh-chips rk-tabs" id="rk-tabs"><button type="button" class="sh-chip on" data-rk="0">멸공</button><button type="button" class="sh-chip" data-rk="1">땅</button></div>
+        <div class="rk-pager" id="rk-pager">
+          <section class="rk-page" aria-label="멸공 순위">
+            <p class="rk-sub">멸공을 가장 많이 가진 사람들이에요. 옆으로 밀면 땅 순위가 나와요.</p>
+            <div class="rk-podium" id="rk-podium"></div>
+            <ul class="rk-list" id="rk-list"></ul>
+            <p class="rk-empty" id="rk-empty" hidden></p>
+          </section>
+          <section class="rk-page" aria-label="땅 순위">
+            <p class="rk-sub">땅을 가장 많이 가진 사람들이에요.</p>
+            <div class="rk-podium" id="rk2-podium"></div>
+            <ul class="rk-list" id="rk2-list"></ul>
+            <p class="rk-empty" id="rk2-empty" hidden></p>
+          </section>
+        </div>
         <div class="rk-me" id="rk-me"></div>
+        <div class="rk-me" id="rk2-me"></div>
       </div>
     </section>
     <section class="screen" id="screen-manage" data-screen="manage" data-title="관리" aria-labelledby="title-manage">
@@ -358,6 +371,6 @@
 </div>
 
 <script type="module" src="app/firebase.js?v=58"></script>
-<script type="module" src="app/rs/boot.js?v=177"></script>
+<script type="module" src="app/rs/boot.js?v=178"></script>
 </body>
 </html>

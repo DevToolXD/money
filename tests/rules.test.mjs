@@ -575,46 +575,107 @@ await t("놀기: 약속 올리기·보기·참여·취소·지우기", async () 
   await assertFails(deleteDoc(doc(B, "plans/p1")));
   await assertSucceeds(deleteDoc(doc(A, "plans/p1")));
 });
-await t("땅: 구역 칸을 넓이에 맞는 값에 사고, 팔면 절반이 돌아와요 (지갑과 한 묶음으로만)", async () => {
+await t("땅: 한 칸 100 멸공에 사고, 나라에 팔면 50이 돌아와요 (지갑·땅 수와 한 묶음으로만)", async () => {
   await seed(seedBase);
   const A = pw("uA", "alice"), B = pw("uB", "bob");
   const ID = "22097_60465"; // 서울 시청 쪽 칸 (온 칸 넓이 약 34,900㎡)
-  const land = { owner: "uA", name: "alice", i: 22097, j: 60465, blk: 13813779, area: 34000, price: 340, back: 170, at: serverTimestamp() };
+  const land = { owner: "uA", name: "alice", i: 22097, j: 60465, blk: 13813779, area: 34000, price: 100, back: 50, at: serverTimestamp() };
   const W = (db, uid, bal, kind, cid = ID) => [doc(db, `wallets/${uid}`), { bal, wt: serverTimestamp(), op: { kind, cid } }];
-  const buy = (db, l, bal, id = ID) => { const b = writeBatch(db); b.set(doc(db, `lands/${id}`), l); b.update(...W(db, l.owner === "uB" ? "uB" : "uA", bal, "land", id)); return b; };
+  const C = (db, uid, n) => [doc(db, `landCount/${uid}`), { n }];
+  const buy = (db, l, bal, id = ID, n = 1) => { const b = writeBatch(db); const u = l.owner === "uB" ? "uB" : "uA"; b.set(doc(db, `lands/${id}`), l); b.update(...W(db, u, bal, "land", id)); b.set(...C(db, u, n)); return b; };
   // 지갑 없이 땅만 만들기
   await assertFails(setDoc(doc(A, `lands/${ID}`), land));
-  // 값 덜 내기
-  await assertFails(buy(A, land, 1250000 - 339).commit());
-  // 넓이보다 싼 값, 반값보다 많이 돌려받기
-  await assertFails(buy(A, { ...land, price: 300 }, 1250000 - 300).commit());
-  await assertFails(buy(A, { ...land, back: 200 }, 1250000 - 340).commit());
-  // 칸보다 넓다고 하기, 너무 작다고 하기
-  await assertFails(buy(A, { ...land, area: 40000, price: 400, back: 200 }, 1250000 - 400).commit());
-  await assertFails(buy(A, { ...land, area: 500, price: 5, back: 2 }, 1250000 - 5).commit());
-  // 칸 번호와 문서 이름이 달라요, 한국 밖
-  await assertFails(buy(A, land, 1250000 - 340, "22097_60466").commit());
-  await assertFails(buy(A, { ...land, i: 10000 }, 1250000 - 340, "10000_60465").commit());
-  // 묶음 번호가 틀려요
-  await assertFails(buy(A, { ...land, blk: 13813780 }, 1250000 - 340).commit());
+  // 100 멸공보다 덜 내기, 값을 다르게 적기, 돌려받는 값을 부풀리기
+  await assertFails(buy(A, land, 1250000 - 99).commit());
+  await assertFails(buy(A, { ...land, price: 50, back: 25 }, 1250000 - 50).commit());
+  await assertFails(buy(A, { ...land, back: 60 }, 1250000 - 100).commit());
+  // 땅 수를 올리지 않거나 2 올리기
+  { const b = writeBatch(A); b.set(doc(A, `lands/${ID}`), land); b.update(...W(A, "uA", 1250000 - 100, "land")); await assertFails(b.commit()); }
+  await assertFails(buy(A, land, 1250000 - 100, ID, 2).commit());
+  // 칸보다 넓다고 하기, 너무 작다고 하기 (거의 바다)
+  await assertFails(buy(A, { ...land, area: 40000 }, 1250000 - 100).commit());
+  await assertFails(buy(A, { ...land, area: 500 }, 1250000 - 100).commit());
+  // 칸 번호와 문서 이름이 달라요, 한국 밖, 묶음 번호가 틀려요
+  await assertFails(buy(A, land, 1250000 - 100, "22097_60466").commit());
+  await assertFails(buy(A, { ...land, i: 10000 }, 1250000 - 100, "10000_60465").commit());
+  await assertFails(buy(A, { ...land, blk: 13813780 }, 1250000 - 100).commit());
   // 남의 이름으로 사기
-  { const b = writeBatch(A); b.set(doc(A, `lands/${ID}`), { ...land, owner: "uB" }); b.update(...W(A, "uA", 1250000 - 340, "land")); await assertFails(b.commit()); }
-  // 바닷가 칸: 일부만 땅이어도 넓이에 맞으면 돼요
-  await assertSucceeds(buy(A, { ...land, i: 22097, j: 60470, blk: 13813779, area: 12345, price: 124, back: 62 }, 1250000 - 124, "22097_60470").commit());
+  { const b = writeBatch(A); b.set(doc(A, `lands/${ID}`), { ...land, owner: "uB" }); b.update(...W(A, "uA", 1250000 - 100, "land")); b.set(...C(A, "uA", 1)); await assertFails(b.commit()); }
+  // 바닷가 칸: 일부만 땅이어도 돼요 (값은 같아요)
+  await assertSucceeds(buy(A, { ...land, j: 60470, area: 12345 }, 1250000 - 100, "22097_60470").commit());
   await sleep(2100);
-  await assertSucceeds(buy(A, land, 1250000 - 124 - 340).commit());
+  await assertSucceeds(buy(A, land, 1250000 - 200, ID, 2).commit());
   await sleep(2100);
   // 이미 주인이 있는 땅은 못 사요, 고칠 수도 없어요
-  await assertFails(buy(B, { ...land, owner: "uB", name: "bob" }, 1250000 - 340).commit());
+  await assertFails(buy(B, { ...land, owner: "uB", name: "bob" }, 1250000 - 100).commit());
   await assertFails(updateDoc(doc(A, `lands/${ID}`), { price: 1 }));
-  // 팔기: 주인만, 절반(170)이 돌아와요
-  { const b = writeBatch(B); b.delete(doc(B, `lands/${ID}`)); b.update(...W(B, "uB", 1250000 + 170, "sell")); await assertFails(b.commit()); }
-  { const b = writeBatch(A); b.delete(doc(A, `lands/${ID}`)); b.update(...W(A, "uA", 1250000 - 464 + 340, "sell")); await assertFails(b.commit()); }
-  { const b = writeBatch(A); b.update(...W(A, "uA", 1250000 - 464 + 170, "sell")); await assertFails(b.commit()); } // 땅은 그대로 두고 돈만
-  { const b = writeBatch(A); b.delete(doc(A, `lands/${ID}`)); b.update(...W(A, "uA", 1250000 - 464 + 170, "sell")); await assertSucceeds(b.commit()); }
+  // 팔기: 주인만, 50이 돌아와요, 땅 수도 하나 줄어요
+  { const b = writeBatch(B); b.delete(doc(B, `lands/${ID}`)); b.update(...W(B, "uB", 1250000 + 50, "sell")); b.set(...C(B, "uB", 0)); await assertFails(b.commit()); }
+  { const b = writeBatch(A); b.delete(doc(A, `lands/${ID}`)); b.update(...W(A, "uA", 1250000 - 200 + 100, "sell")); b.set(...C(A, "uA", 1)); await assertFails(b.commit()); } // 더 받기
+  { const b = writeBatch(A); b.delete(doc(A, `lands/${ID}`)); b.update(...W(A, "uA", 1250000 - 200 + 50, "sell")); await assertFails(b.commit()); } // 땅 수를 그대로 두기
+  { const b = writeBatch(A); b.update(...W(A, "uA", 1250000 - 200 + 50, "sell")); b.set(...C(A, "uA", 1)); await assertFails(b.commit()); } // 땅은 그대로 두고 돈만
+  { const b = writeBatch(A); b.delete(doc(A, `lands/${ID}`)); b.update(...W(A, "uA", 1250000 - 200 + 50, "sell")); b.set(...C(A, "uA", 1)); await assertSucceeds(b.commit()); }
+  // 땅 수는 내 것도 마음대로 못 고쳐요
+  await assertFails(setDoc(doc(A, "landCount/uA"), { n: 99 }));
   // 목록: 300개까지
   await assertSucceeds(getDocs(query(collection(B, "lands"), where("blk", "in", [13813779, 13813780]), limit(300))));
   await assertFails(getDocs(query(collection(B, "lands"), limit(301))));
+  // 랭킹: 땅 수 많은 순
+  await assertSucceeds(getDocs(query(collection(B, "landCount"), orderBy("n", "desc"), limit(30))));
+  await assertFails(getDocs(query(collection(B, "landCount"), limit(51))));
+});
+await t("땅 거래: 올린 땅만 사고, 대금은 보관 문서로 파는 사람이 받아 가요 (땅 수도 함께)", async () => {
+  await seed(async (db) => {
+    await seedBase(db);
+    await setDoc(doc(db, "lands/22097_60465"), { owner: "uA", name: "alice", i: 22097, j: 60465, blk: 13813779, area: 34000, price: 100, back: 50, at: EPOCH });
+    await setDoc(doc(db, "landCount/uA"), { n: 3 });
+    await setDoc(doc(db, "landCount/uB"), { n: 1 });
+  });
+  const A = pw("uA", "alice"), B = pw("uB", "bob");
+  const ID = "22097_60465";
+  // 올리기: 주인만, 값(ask)만, 1 이상
+  await assertFails(updateDoc(doc(B, `lands/${ID}`), { ask: 500 }));
+  await assertFails(updateDoc(doc(A, `lands/${ID}`), { ask: 0 }));
+  await assertFails(updateDoc(doc(A, `lands/${ID}`), { ask: 500, owner: "uB" }));
+  await assertSucceeds(updateDoc(doc(A, `lands/${ID}`), { ask: 500 }));
+  await assertSucceeds(getDocs(query(collection(B, "lands"), where("ask", ">", 0), orderBy("ask"), limit(40))));
+  const PID = "pay1";
+  const trade = (db, o = {}) => {
+    const b = writeBatch(db);
+    b.update(doc(db, `lands/${ID}`), { owner: "uB", name: "bob", ask: deleteField(), ...(o.land ?? {}) });
+    b.set(doc(db, `landPay/${PID}`), { from: "uB", to: "uA", land: ID, amount: 500, done: false, at: serverTimestamp(), ...(o.pay ?? {}) });
+    b.update(doc(db, "wallets/uB"), { bal: 1250000 - 500, wt: serverTimestamp(), op: { kind: "lbuy", cid: ID, pid: PID }, ...(o.wallet ?? {}) });
+    b.set(doc(db, "landCount/uB"), { n: 2, ...(o.nb ?? {}) });
+    b.set(doc(db, "landCount/uA"), { n: 2, ...(o.na ?? {}) });
+    return b;
+  };
+  // 값을 덜 내기, 대금 문서를 싸게 만들기, 땅 수를 안 맞추기, 남의 땅 수를 마음대로 올리기
+  await assertFails(trade(B, { wallet: { bal: 1250000 - 400 } }).commit());
+  await assertFails(trade(B, { pay: { amount: 400 }, wallet: { bal: 1250000 - 400 } }).commit());
+  await assertFails(trade(B, { nb: { n: 3 } }).commit());
+  await assertFails(trade(B, { na: { n: 3 } }).commit());
+  await assertFails(trade(B, { na: { n: 1 } }).commit());
+  // 땅 주인이 아닌 사람 이름으로, 값이 붙은 채로 넘기기
+  await assertFails(trade(B, { land: { owner: "uA" } }).commit());
+  await assertFails(trade(B, { land: { ask: 500 } }).commit());
+  // 내 땅을 내가 사기
+  { const b = writeBatch(A); b.update(doc(A, `lands/${ID}`), { owner: "uA", ask: deleteField() }); b.set(doc(A, `landPay/x`), { from: "uA", to: "uA", land: ID, amount: 500, done: false, at: serverTimestamp() }); b.update(doc(A, "wallets/uA"), { bal: 1250000 - 500, wt: serverTimestamp(), op: { kind: "lbuy", cid: ID, pid: "x" } }); await assertFails(b.commit()); }
+  await assertSucceeds(trade(B).commit());
+  // 땅은 이제 bob 것이고 ask는 사라졌어요
+  const sn = await getDoc(doc(B, `lands/${ID}`)); if (sn.data().owner !== "uB" || "ask" in sn.data()) throw new Error("땅이 넘어가야 해요");
+  // 이미 팔린 땅은 다시 못 사요 (ask가 없어요)
+  await sleep(2100);
+  await assertFails(updateDoc(doc(A, `lands/${ID}`), { ask: 700 })); // 이제 alice 땅이 아니라 올릴 수 없어요
+  // 대금 받기: 받는 사람만, 한 번, 금액만큼만
+  const claim = (db, uid, bal, pid = PID) => { const b = writeBatch(db); b.update(doc(db, `landPay/${pid}`), { done: true }); b.update(doc(db, `wallets/${uid}`), { bal, wt: serverTimestamp(), op: { kind: "lclaim", cid: "", pid } }); return b; };
+  await assertFails(claim(B, "uB", 1250000 - 500 + 500).commit());
+  await assertFails(claim(A, "uA", 1250000 + 501).commit());
+  await assertSucceeds(claim(A, "uA", 1250000 + 500).commit());
+  await sleep(2100);
+  await assertFails(claim(A, "uA", 1250000 + 1000).commit());
+  // 받을 대금 목록은 내 것만
+  await assertSucceeds(getDocs(query(collection(A, "landPay"), where("to", "==", "uA"), limit(30))));
+  await assertFails(getDocs(query(collection(B, "landPay"), where("to", "==", "uA"), limit(30))));
 });
 await t("선물 취소: 보낸 사람만, 받기 전에 한 번, 금액만큼만 돌아와요", async () => {
   await seed(async (s) => {

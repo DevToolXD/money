@@ -23,7 +23,23 @@ struct Item {
     at: f64,
 }
 
+/// 거래 탭에 올라온 땅
+#[derive(Clone, Default)]
+struct Ask {
+    id: String,
+    i: i64,
+    j: i64,
+    owner: String,
+    area: f64,
+    ask: f64,
+}
+
 thread_local! {
+    /// 땅 거래 화면인지 (아니면 물건 거래)
+    static LAND_MODE: Cell<bool> = const { Cell::new(false) };
+    static ASKS: RefCell<Vec<Ask>> = const { RefCell::new(Vec::new()) };
+    static ASKS_LOADED: Cell<bool> = const { Cell::new(false) };
+    static PAYING: Cell<bool> = const { Cell::new(false) };
     static ITEMS: RefCell<Vec<Item>> = const { RefCell::new(Vec::new()) };
     static DRAFT_IMG: RefCell<String> = const { RefCell::new(String::new()) };
     static BOUND: Cell<bool> = const { Cell::new(false) };
@@ -93,6 +109,9 @@ pub fn repaint() {
     if !cloud::signed_in() {
         return dom::set_html_if(&f, r#"<p class="sns-empty">로그인하면 거래 글을 볼 수 있어요</p>"#);
     }
+    if LAND_MODE.get() {
+        return paint_land(&f);
+    }
     let html: String = ITEMS.with(|p| p.borrow().iter().map(card).collect());
     let was_empty = f.child_element_count() == 0 || f.query_selector(".tr-card").ok().flatten().is_none();
     dom::set_html_if(&f, &if html.is_empty() {
@@ -131,6 +150,9 @@ async fn load() {
 }
 
 fn on_feed(e: web_sys::Event) {
+    if LAND_MODE.get() {
+        return on_land(e);
+    }
     if let Some(b) = dom::closest(&e, "[data-uid]") {
         let uid = dom::data(&b, "uid");
         return crate::profile::show(&uid, &person(&uid).0, None);
@@ -238,6 +260,9 @@ pub fn open_compose() {
     if !cloud::signed_in() {
         return crate::shell::toast("로그인하고 거래 글을 올릴 수 있어요");
     }
+    if LAND_MODE.get() {
+        return crate::shell::toast("내 땅 팔기에서 값을 적고 올려요");
+    }
     paint_draft();
     sheet(true);
 }
@@ -289,6 +314,14 @@ fn bind() {
     if let Some(f) = by_id("trade-feed") {
         dom::on(&f, "click", on_feed);
     }
+    if let Some(tabs) = by_id("trade-tabs") {
+        dom::on(&tabs, "click", |e| {
+            if let Some(b) = dom::closest(&e, "[data-tt]") {
+                dom::vibrate(5);
+                set_mode(dom::data(&b, "tt") == "land");
+            }
+        });
+    }
     if let Some(s) = by_id("trade-compose") {
         dom::on(&s, "click", |e| {
             if dom::closest(&e, "[data-close]").is_some() || dom::closest(&e, ".sns-panel").is_none() {
@@ -336,4 +369,197 @@ pub fn open() {
     if cloud::signed_in() && js_sys::Date::now() - AT.get() > 5_000.0 {
         spawn_local(load());
     }
+    if cloud::signed_in() && LAND_MODE.get() {
+        spawn_local(load_land());
+    }
+}
+
+/* ---------- 땅 거래: 내 땅에 값을 붙여 올리고, 올라온 땅을 사요 ---------- */
+
+const PIN: &str = r#"<path d="M12 21s-6.500-5.600-6.500-11a6.500 6.500 0 0 1 13 0c0 5.400-6.500 11-6.500 11z"/><circle cx="12" cy="10" r="2.400"/>"#;
+
+fn set_mode(land: bool) {
+    LAND_MODE.set(land);
+    for b in dom::qsa(&dom::doc().document_element().expect("html"), "#trade-tabs [data-tt]") {
+        dom::toggle(&b, "on", (dom::data(&b, "tt") == "land") == land);
+    }
+    dom::set_text("trade-lead", if land { "내 땅에 값을 붙여 올리면 다른 사람이 살 수 있어요. 팔리면 대금은 알아서 들어와요." } else { "바꾸고 싶은 물건을 올리고, 마음에 드는 글에 제안해 보세요. 물물교환도, 멸공으로 사고팔기도 돼요." });
+    repaint();
+    if land {
+        spawn_local(load_land());
+    }
+}
+
+fn paint_land(f: &web_sys::HtmlElement) {
+    let me = my_uid();
+    let mine = crate::map::mine_list();
+    let asks: Vec<Ask> = ASKS.with(|a| a.borrow().clone());
+    let rows: String = mine
+        .iter()
+        .map(|(i, j, area, _, _, ask)| {
+            let place = crate::map::place_short(*i, *j);
+            let sub = if place.is_empty() { crate::map::cell_sqm(*area) } else { format!("{} · {}", esc(&place), crate::map::cell_sqm(*area)) };
+            let act = if *ask > 0.0 {
+                format!(r#"<span class="tl-ask">{}</span><button type="button" class="tl-btn" data-act="unlist">내리기</button>"#, crate::map::cell_won(*ask))
+            } else {
+                r#"<input class="tl-in" type="text" inputmode="numeric" maxlength="9" placeholder="멸공 값" aria-label="팔 값"><button type="button" class="tl-btn primary" data-act="list">올리기</button>"#.to_string()
+            };
+            format!(r#"<li class="tl-row" data-land="{i}_{j}"><span class="ico-sq" style="background:#0a7cff">{}</span><span class="row-main"><b>{}</b><span>{sub}</span></span>{act}</li>"#, svg(PIN), crate::map::cell_title(*i, *j))
+        })
+        .collect();
+    let mine_html = if !crate::map::mine_loaded() {
+        r#"<p class="tl-empty">불러오는 중이에요</p>"#.to_string()
+    } else if mine.is_empty() {
+        r#"<p class="tl-empty">아직 내 땅이 없어요. 지도 탭에서 서 있는 칸을 살 수 있어요</p>"#.to_string()
+    } else {
+        format!(r#"<div class="card tl-card"><ul class="list">{rows}</ul></div>"#)
+    };
+    let cards: String = asks
+        .iter()
+        .map(|a| {
+            let (n, _, ph) = person(&a.owner);
+            let place = crate::map::place_short(a.i, a.j);
+            let mine = a.owner == me;
+            let foot = if mine { r#"<span class="tr-closed">내 땅이에요</span>"#.to_string() } else { format!(r#"<button type="button" class="tr-go primary" data-act="landbuy">{}사기 · {}</button>"#, svg(COIN), crate::map::cell_won(a.ask)) };
+            format!(
+                r#"<article class="sns-card tr-card" data-land="{id}"><header class="pl-head"><button type="button" class="sns-who" data-uid="{by}">{av}<span><b>{n}{bl}</b><small>땅 주인</small></span></button><span class="pl-soon">땅 판매</span></header><h2 class="pl-title">{title}</h2><div class="pl-chips">{place}<span class="pl-chip">{area}</span><span class="pl-chip tr-price">{coin}{ask}</span></div><footer class="pl-foot">{foot}</footer></article>"#,
+                id = esc(&a.id),
+                by = esc(&a.owner),
+                av = crate::presence::wrap(dom::avatar_html(&n, &ph, "avatar contact sns-cav"), &a.owner),
+                n = esc(&n),
+                bl = crate::profile::blue(&a.owner),
+                title = crate::map::cell_title(a.i, a.j),
+                place = if place.is_empty() { String::new() } else { format!(r#"<span class="pl-chip">{}{}</span>"#, svg(PIN), esc(&place)) },
+                area = crate::map::cell_sqm(a.area),
+                coin = svg(COIN),
+                ask = crate::map::cell_won(a.ask),
+            )
+        })
+        .collect();
+    let sale = if cards.is_empty() {
+        if ASKS_LOADED.get() { r#"<div class="pl-empty"><b>팔고 있는 땅이 없어요</b><p>내 땅에 값을 붙여 올려 보세요</p></div>"#.to_string() } else { r#"<p class="tl-empty">불러오는 중이에요</p>"#.to_string() }
+    } else {
+        cards
+    };
+    dom::set_html_if(f, &format!(r#"<h2 class="sh-h">내 땅 팔기</h2>{mine_html}<h2 class="sh-h">팔고 있는 땅</h2>{sale}"#));
+}
+
+async fn load_land() {
+    crate::map::ensure_places().await;
+    let (mine, asks) = (crate::map::load_mine(), cloud::call("landAskList", &[]));
+    mine.await;
+    repaint();
+    let Ok(list) = asks.await else {
+        ASKS_LOADED.set(true);
+        crate::shell::toast("팔고 있는 땅을 불러오지 못했어요");
+        return repaint();
+    };
+    let v: Vec<Ask> = js_sys::Array::from(&list)
+        .iter()
+        .map(|it| {
+            let n = |k: &str| cloud::get(&it, k).as_f64().unwrap_or(0.0);
+            Ask { id: cloud::get(&it, "id").as_string().unwrap_or_default(), i: n("i") as i64, j: n("j") as i64, owner: cloud::get(&it, "owner").as_string().unwrap_or_default(), area: n("area"), ask: n("ask") }
+        })
+        .collect();
+    let uids: js_sys::Array = v.iter().map(|a| JsValue::from_str(&a.owner)).collect();
+    ASKS.with(|a| *a.borrow_mut() = v);
+    ASKS_LOADED.set(true);
+    repaint();
+    let _ = cloud::call("fetchProfiles", &[uids.into()]).await;
+    repaint();
+}
+
+fn on_land(e: web_sys::Event) {
+    if let Some(b) = dom::closest(&e, "[data-uid]") {
+        let uid = dom::data(&b, "uid");
+        return crate::profile::show(&uid, &person(&uid).0, None);
+    }
+    let Some(b) = dom::closest(&e, "[data-act]") else { return };
+    let act = dom::data(&b, "act");
+    let id = dom::closest(&e, "[data-land]").map(|r| dom::data(&r, "land")).unwrap_or_default();
+    if id.is_empty() || BUSY.replace(true) {
+        return;
+    }
+    dom::vibrate(10);
+    let row = dom::closest(&e, ".tl-row");
+    spawn_local(async move {
+        match act.as_str() {
+            "list" | "unlist" => {
+                let ask: f64 = if act == "list" {
+                    row.and_then(|r| r.query_selector(".tl-in").ok().flatten()).and_then(|i| i.dyn_into::<web_sys::HtmlInputElement>().ok()).map(|i| i.value().chars().filter(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0.0)).unwrap_or(0.0)
+                } else {
+                    0.0
+                };
+                if act == "list" && ask < 1.0 {
+                    crate::shell::toast("팔 값을 멸공으로 적어 주세요");
+                } else {
+                    match cloud::call("landAsk", &[JsValue::from_str(&id), ask.into()]).await {
+                        Ok(_) => {
+                            crate::shell::toast(if ask >= 1.0 { "거래 탭에 땅을 올렸어요" } else { "땅을 내렸어요" });
+                            crate::map::land_changed();
+                            load_land().await;
+                        }
+                        Err(e) => crate::shell::toast(&format!("바꾸지 못했어요. {}", cloud::why(&e.code))),
+                    }
+                }
+            }
+            "landbuy" => buy_land(id).await,
+            _ => {}
+        }
+        BUSY.set(false);
+    });
+}
+
+async fn buy_land(id: String) {
+    let Some(a) = ASKS.with(|x| x.borrow().iter().find(|a| a.id == id).cloned()) else { return };
+    let title = crate::map::cell_title(a.i, a.j);
+    if !crate::shell::ask(&format!("{title}을 살까요?"), &format!("{}이 빠지고 이 땅이 내 땅이 돼요. 땅 주인에게 대금이 가요.", crate::map::cell_won(a.ask)), "사기", "취소").await {
+        return;
+    }
+    if let Err(m) = crate::money::ensure(a.ask).await {
+        crate::shell::ask("살 수 없어요", &m, "확인", "").await;
+        return;
+    }
+    let id2 = id.clone();
+    let f = Closure::once_into_js(move || cloud::call_now("landTrade", &[JsValue::from_str(&id2)]).unwrap_or(JsValue::UNDEFINED));
+    match cloud::settle(crate::money::wallet_op(f.unchecked_into()).into()).await {
+        Ok(v) => {
+            let paid = v.as_f64().unwrap_or(a.ask);
+            crate::money::log(&dom::obj(&[("t", js_sys::Date::now().into()), ("name", JsValue::from_str(&format!("{title} 땅 구입"))), ("cat", "땅".into()), ("icon", "land".into()), ("amt", (-paid).into())]));
+            dom::vibrate(14);
+            crate::shell::toast(&format!("{title}을 샀어요"));
+            crate::map::land_changed();
+            load_land().await;
+        }
+        Err(e) => {
+            crate::shell::toast(&format!("사지 못했어요. {}", cloud::why(&e.code)));
+            load_land().await;
+        }
+    }
+}
+
+/// 내가 판 땅의 대금을 받아요 (사는 사람이 대금을 맡겨 두면 파는 사람이 앱을 열 때 알아서 받아 가요)
+pub fn claim_land_pays() {
+    if !cloud::signed_in() || PAYING.replace(true) {
+        return;
+    }
+    spawn_local(async {
+        if let Ok(list) = cloud::call("landPays", &[]).await {
+            for p in js_sys::Array::from(&list).iter() {
+                let pid = cloud::get(&p, "id").as_string().unwrap_or_default();
+                let land = cloud::get(&p, "land").as_string().unwrap_or_default();
+                let p2 = pid.clone();
+                let f = Closure::once_into_js(move || cloud::call_now("landPayClaim", &[JsValue::from_str(&p2)]).unwrap_or(JsValue::UNDEFINED));
+                if let Ok(v) = cloud::settle(crate::money::wallet_op(f.unchecked_into()).into()).await {
+                    let amt = v.as_f64().unwrap_or(0.0);
+                    let mut ij = land.split('_').map(|x| x.parse::<i64>().unwrap_or(0));
+                    let title = crate::map::cell_title(ij.next().unwrap_or(0), ij.next().unwrap_or(0));
+                    crate::money::log(&dom::obj(&[("t", js_sys::Date::now().into()), ("name", JsValue::from_str(&format!("{title} 땅 판매"))), ("cat", "땅".into()), ("icon", "land".into()), ("amt", amt.into())]));
+                    crate::shell::toast(&format!("{title}이 팔려서 {}을 받았어요", crate::map::cell_won(amt)));
+                    crate::map::land_changed();
+                }
+            }
+        }
+        PAYING.set(false);
+    });
 }

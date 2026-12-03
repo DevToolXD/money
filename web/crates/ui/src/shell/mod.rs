@@ -476,10 +476,13 @@ pub(crate) fn boot(cloud_v: JsValue) {
         }
         crate::money::start_wallet();
         crate::notices::check();
-        // 앱을 다시 열어 보면(뒤에 있다가 돌아오면) 새 공지가 있는지 한 번 확인해요
+        // 내가 판 땅의 대금이 맡겨져 있으면 받아요 (지갑을 다 읽은 뒤에)
+        leptos::prelude::set_timeout(crate::trade::claim_land_pays, std::time::Duration::from_millis(4000));
+        // 앱을 다시 열어 보면(뒤에 있다가 돌아오면) 새 공지가 있는지, 팔린 땅의 대금이 있는지 한 번 확인해요
         dom::on(&dom::doc(), "visibilitychange", |_| {
             if !dom::doc().hidden() {
                 crate::notices::check();
+                crate::trade::claim_land_pays();
             }
         });
         crate::chat::start();

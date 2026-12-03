@@ -1,4 +1,4 @@
-// 화면: 지도 탭의 땅 사고팔기. 구역 칸을 누르면 넓이·값·주인이 보이고, 내가 서 있는 칸만 사고팔 수 있어요 (값은 땅 넓이 100㎡마다 1 멸공, 팔면 절반)
+// 화면: 지도 탭의 땅 사고팔기. 구역 칸을 누르면 넓이·값·주인이 보이고, 내가 서 있는 칸만 사고팔 수 있어요 (한 칸 100 멸공, 나라에 팔면 50 멸공)
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
@@ -34,11 +34,11 @@ const LAT = 37.5665, LON = 126.978;
   await p.waitForTimeout(7000);
   const toast = async (t) => { for (let i = 0; i < 60; i++) { if (((await p.textContent('.toast').catch(() => '')) || '').includes(t)) return true; await p.waitForTimeout(250); } return false; };
   const txt = async (s) => ((await p.textContent(s).catch(() => '')) || '').trim();
-  // 서울 시청 쪽 칸: 모두 땅이라 넓이 약 34,900㎡ → 350 멸공, 팔면 175 멸공
+  // 서울 시청 쪽 칸: 한 칸 100 멸공, 나라에 팔면 50 멸공
   const i = Math.floor(LAT / 0.0017), j = Math.floor(LON / 0.0021), ID = `${i}_${j}`;
   await p.mouse.click(195, 422); await p.waitForTimeout(800);
   const line = await txt('#map-prov-x');
-  ok('칸을 누르면 넓이·값·주인 줄', /^3\d,\d{3}㎡ · 35\d 멸공 · 주인 없음$/.test(line));
+  ok('칸을 누르면 넓이·값·주인 줄', /^3\d,\d{3}㎡ · 100 멸공 · 주인 없음$/.test(line));
   const price = Number(line.match(/· (\d+) 멸공/)?.[1] || 0), back = Math.floor(price / 2);
   ok('위치가 꺼져 있으면 "내 위치 켜기"', (await txt('#map-act')) === '내 위치 켜기' && !(await p.isDisabled('#map-act')));
   await p.click('#map-act'); await p.waitForTimeout(2500);
@@ -53,7 +53,7 @@ const LAT = 37.5665, LON = 126.978;
   ok('샀어요 알림', await toast('샀어요'));
   await p.waitForTimeout(1000);
   const land = await raw(`lands/${ID}`);
-  ok('서버에 내 땅으로 저장 (값·돌려받는 값·묶음 번호)', land.fields?.owner?.stringValue === uid && int(land.fields.price) === price && int(land.fields.back) === back && int(land.fields.blk) === Math.floor(i / 16) * 10000 + Math.floor(j / 16));
+  ok('서버에 내 땅으로 저장 (값 100·돌려받는 값 50·묶음 번호·땅 수 1)', price === 100 && int((await raw(`landCount/${uid}`)).fields?.n) === 1 && land.fields?.owner?.stringValue === uid && int(land.fields.price) === price && int(land.fields.back) === back && int(land.fields.blk) === Math.floor(i / 16) * 10000 + Math.floor(j / 16));
   ok('지갑에서 값만큼 빠져요', int((await raw(`wallets/${uid}`)).fields?.bal) === 1000 - price);
   ok('카드가 내 땅·팔기로 바뀌어요', (await txt('#map-prov-x')).includes('내 땅') && (await txt('#map-act')) === `팔기 · ${back} 멸공 돌려받기`);
   await p.screenshot({ path: path.join(__dirname, 'shots', 'map-land.png') });
@@ -62,7 +62,7 @@ const LAT = 37.5665, LON = 126.978;
   await p.evaluate(() => document.querySelector('.tabbar .tab-account').click()); await p.waitForTimeout(600);
   await p.click('.qm-row[data-go="inv"]'); await p.waitForTimeout(1500);
   await p.click('#inv-root [data-tab="land"]'); await p.waitForTimeout(1500);
-  ok('인벤 땅 탭: 1칸, 넓이·값', (await txt('.iv-land-n')) === '1칸' && (await txt('.iv-land-hero p')).includes(`${price} 멸공`));
+  ok('인벤 땅 탭: 1칸, 넓이·나라에 팔면', (await txt('.iv-land-n')) === '1칸' && (await txt('.iv-land-hero p')).includes(`나라에 팔면 ${back} 멸공`));
   const row = await txt('#iv-lands .row b');
   ok('인벤 땅 목록에 산 칸', row.startsWith('구역 ') && (await txt('#iv-lands .row-main span')).startsWith('중구 '));
   await p.screenshot({ path: path.join(__dirname, 'shots', 'inv-land.png') });
@@ -74,7 +74,7 @@ const LAT = 37.5665, LON = 126.978;
   await p.click('#alert-ok');
   ok('팔았어요 알림', await toast(`${back} 멸공을 받았어요`));
   await p.waitForTimeout(1000);
-  ok('땅이 지워지고 절반이 돌아와요', !(await raw(`lands/${ID}`)).fields && int((await raw(`wallets/${uid}`)).fields?.bal) === 1000 - price + back);
+  ok('땅이 지워지고 절반이 돌아와요 (땅 수 0)', int((await raw(`landCount/${uid}`)).fields?.n) === 0 && !(await raw(`lands/${ID}`)).fields && int((await raw(`wallets/${uid}`)).fields?.bal) === 1000 - price + back);
   ok('다시 주인 없음', (await txt('#map-prov-x')).endsWith('주인 없음') && (await txt('#map-act')).startsWith('사기'));
   ok('페이지 오류 없음', errs.length === 0);
   await b.close();
