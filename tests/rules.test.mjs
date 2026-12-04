@@ -677,6 +677,53 @@ await t("땅 거래: 올린 땅만 사고, 대금은 보관 문서로 파는 사
   await assertSucceeds(getDocs(query(collection(A, "landPay"), where("to", "==", "uA"), limit(30))));
   await assertFails(getDocs(query(collection(B, "landPay"), where("to", "==", "uA"), limit(30))));
 });
+await t("통행료: 남의 땅에 들어가면 10 멸공을 맡기고, 주인이 받아 가요 (같은 칸은 1시간 뒤에 다시)", async () => {
+  await seed(async (db) => {
+    await seedBase(db);
+    await setDoc(doc(db, "lands/22097_60465"), { owner: "uA", name: "alice", i: 22097, j: 60465, blk: 13813779, area: 34000, price: 100, back: 50, at: EPOCH });
+    await setDoc(doc(db, "lands/22097_60466"), { owner: "uB", name: "bob", i: 22097, j: 60466, blk: 13813779, area: 34000, price: 100, back: 50, at: EPOCH });
+    // 오래전에 받아 간 통행료 (다시 내도 돼요)
+    await setDoc(doc(db, "landToll/uB_22097_60467"), { from: "uB", to: "uA", land: "22097_60467", amount: 10, done: true, at: EPOCH });
+    await setDoc(doc(db, "lands/22097_60467"), { owner: "uA", name: "alice", i: 22097, j: 60467, blk: 13813779, area: 34000, price: 100, back: 50, at: EPOCH });
+  });
+  const A = pw("uA", "alice"), B = pw("uB", "bob");
+  const L = "22097_60465", TID = `uB_${L}`;
+  const toll = (db, uid, tid, land, o = {}, bal = 1250000 - 10, fn = "set") => {
+    const b = writeBatch(db);
+    const data = { from: uid, to: uid === "uB" ? "uA" : "uB", land, amount: 10, done: false, at: serverTimestamp(), ...o };
+    b[fn](doc(db, `landToll/${tid}`), data);
+    b.update(doc(db, `wallets/${uid}`), { bal, wt: serverTimestamp(), op: { kind: "toll", pid: tid } });
+    return b;
+  };
+  // 값을 다르게, 덜 내기, 남의 이름으로, 문서 이름이 다르게, 주인이 아닌 사람에게, 내 땅에서
+  await assertFails(toll(B, "uB", TID, L, { amount: 1 }, 1250000 - 1).commit());
+  await assertFails(toll(B, "uB", TID, L, {}, 1250000 - 5).commit());
+  await assertFails(toll(B, "uB", TID, L, { from: "uA" }).commit());
+  await assertFails(toll(B, "uB", "uB_x", L).commit());
+  await assertFails(toll(B, "uB", TID, L, { to: "uB" }).commit());
+  await assertFails(toll(A, "uA", `uA_${L}`, L, { to: "uA" }).commit());
+  await assertFails(toll(B, "uB", "uB_22097_99999", "22097_99999", { to: "uA" }).commit()); // 주인 없는 칸
+  // 지갑 없이 통행료 문서만
+  await assertFails(setDoc(doc(B, `landToll/${TID}`), { from: "uB", to: "uA", land: L, amount: 10, done: false, at: serverTimestamp() }));
+  await assertSucceeds(toll(B, "uB", TID, L).commit());
+  await sleep(2100);
+  // 받아 가기 전에는 같은 칸에 다시 못 내요
+  await assertFails(toll(B, "uB", TID, L, {}, 1250000 - 20, "set").commit());
+  // 받기: 주인만, 10만큼만, 한 번
+  const claim = (db, uid, bal, tid = TID) => { const b = writeBatch(db); b.update(doc(db, `landToll/${tid}`), { done: true }); b.update(doc(db, `wallets/${uid}`), { bal, wt: serverTimestamp(), op: { kind: "tclaim", pid: tid } }); return b; };
+  await assertFails(claim(B, "uB", 1250000 - 10 + 10).commit());
+  await assertFails(claim(A, "uA", 1250000 + 11).commit());
+  await assertSucceeds(claim(A, "uA", 1250000 + 10).commit());
+  await sleep(2100);
+  await assertFails(claim(A, "uA", 1250000 + 20).commit());
+  // 받아 간 지 1시간이 안 됐으면 다시 못 내요
+  await assertFails(toll(B, "uB", TID, L, {}, 1250000 - 20, "update").commit());
+  // 1시간이 지난 통행료(오래전 것)는 다시 낼 수 있어요
+  await assertSucceeds(toll(B, "uB", "uB_22097_60467", "22097_60467", {}, 1250000 - 20, "update").commit());
+  // 받을 통행료 목록은 내 것만
+  await assertSucceeds(getDocs(query(collection(A, "landToll"), where("to", "==", "uA"), limit(30))));
+  await assertFails(getDocs(query(collection(B, "landToll"), where("to", "==", "uA"), limit(30))));
+});
 await t("선물 취소: 보낸 사람만, 받기 전에 한 번, 금액만큼만 돌아와요", async () => {
   await seed(async (s) => {
     await seedBase(s);

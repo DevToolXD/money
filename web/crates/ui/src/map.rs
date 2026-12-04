@@ -86,6 +86,13 @@ fn locate(center: bool) {
         if moved {
             paint_land();
         }
+        // 위치가 믿을 만한 채로 새 칸에 들어서면 (남의 땅이면) 통행료를 내요
+        if acc <= MAX_ACC {
+            let cell = cell_of(la, lo);
+            if LAST_CELL.replace(Some(cell)) != Some(cell) {
+                toll_check(cell.0, cell.1);
+            }
+        }
         let Some(m) = MAP.with(|m| m.borrow().clone()) else { return };
         let me = ME.with(|x| x.borrow().clone());
         match me {
@@ -612,6 +619,10 @@ thread_local! {
     static OWNED: RefCell<std::collections::HashMap<(i64, i64), Land>> = RefCell::new(std::collections::HashMap::new());
     static READ_AT: RefCell<std::collections::HashMap<i64, f64>> = RefCell::new(std::collections::HashMap::new());
     static LAND_BUSY: Cell<bool> = const { Cell::new(false) };
+    /// 마지막으로 위치가 믿을 만했던 칸 (새 칸에 들어설 때만 통행료를 확인해요)
+    static LAST_CELL: Cell<Option<(i64, i64)>> = const { Cell::new(None) };
+    /// 이번에 앱을 켠 뒤 이미 통행료를 낸 칸 (같은 칸에서 두 번 묻지 않아요)
+    static TOLLED: RefCell<std::collections::HashSet<(i64, i64)>> = RefCell::new(std::collections::HashSet::new());
     static ACT_BOUND: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -767,7 +778,7 @@ fn paint_land() {
         match &owner {
             None => format!("{} · {} · 주인 없음", sqm(area), won(price)),
             Some((o, _, _, ask)) if *o == uid => format!("{} · 내 땅{}", sqm(area), if *ask > 0.0 { format!(" · 거래 탭에서 {}에 팔아요", won(*ask)) } else { String::new() }),
-            Some((_, n, _, ask)) => format!("{} · 주인 {}{}", sqm(area), if n.is_empty() { "있음" } else { n }, if *ask > 0.0 { format!(" · 거래 탭에서 {}에 팔아요", won(*ask)) } else { String::new() }),
+            Some((_, n, _, ask)) => format!("{} · 주인 {} · 통행료 {}{}", sqm(area), if n.is_empty() { "있음" } else { n }, won(TOLL), if *ask > 0.0 { format!(" · 거래 탭에서 {}에 팔아요", won(*ask)) } else { String::new() }),
         }
     };
     dom::set_text("map-prov-x", &line);
@@ -814,6 +825,38 @@ fn bind_act() {
             "buy" => wasm_bindgen_futures::spawn_local(buy()),
             "sell" => wasm_bindgen_futures::spawn_local(sell()),
             _ => {}
+        }
+    });
+}
+
+/// 통행료: 남의 땅 칸에 들어서면 10 멸공을 맡겨요 (땅 주인이 받아 가요). 서버는 위치를 확인할 수 없으니 앱이 칸에 들어설 때 스스로 내요.
+/// 같은 칸은 주인이 받아 간 뒤 1시간이 지나야 다시 내고, 멸공이 모자라면 그냥 지나가요
+const TOLL: f64 = 10.0;
+fn toll_check(i: i64, j: i64) {
+    if my_uid().is_empty() || TOLLED.with(|t| t.borrow().contains(&(i, j))) {
+        return;
+    }
+    wasm_bindgen_futures::spawn_local(async move {
+        let Ok(land) = cloud::call("landGet", &[JsValue::from_str(&cell_id(i, j))]).await else { return };
+        let owner = get(&land, "owner").as_string().unwrap_or_default();
+        if owner.is_empty() || owner == my_uid() {
+            return;
+        }
+        let name = cell_name(i, j);
+        if crate::money::ensure(TOLL).await.is_err() {
+            return crate::shell::toast(&format!("{name}은 남의 땅이에요. 멸공이 모자라 통행료는 못 냈어요"));
+        }
+        TOLLED.with(|t| t.borrow_mut().insert((i, j)));
+        let (id, to) = (cell_id(i, j), owner);
+        let f = Closure::<dyn Fn() -> JsValue>::new(move || cloud::call_now("tollPay", &[JsValue::from_str(&id), JsValue::from_str(&to)]).unwrap_or(JsValue::UNDEFINED)).into_js_value();
+        match cloud::settle(crate::money::wallet_op(f.unchecked_into()).into()).await {
+            Ok(_) => {
+                crate::money::log(&dom::obj(&[("t", js_sys::Date::now().into()), ("name", JsValue::from_str(&format!("{name} 통행료"))), ("cat", "땅".into()), ("icon", "land".into()), ("amt", (-TOLL).into())]));
+                dom::vibrate(14);
+                crate::shell::toast(&format!("남의 땅이에요. 통행료 {}을 냈어요", won(TOLL)));
+            }
+            // 아직 안 받아 간 통행료가 있거나 1시간이 안 됐어요: 조용히 지나가요
+            Err(_) => {}
         }
     });
 }

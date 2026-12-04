@@ -94,12 +94,14 @@ service cloud.firestore {
     // 값은 한 칸에 100 멸공이에요 (바다가 거의 전부인 칸은 못 사요: 앱이 경계에서 잰 땅 넓이가 그 칸이 될 수 있는 넓이(위도로 정해지는 온 칸 넓이)의 2%~101% 안인지 서버가 봐요).
     // 나라에 팔면 절반(back = 50)이 돌아와요. 사람끼리는 거래 탭에서 값(ask)을 붙여 올리고, 사는 사람이 landPay(대금 보관 문서)를 만들면 파는 사람이 받아 가요.
     // landCount/{uid}.n = 가진 땅 수 (랭킹용): 땅이 생기고 사라질 때 같은 묶음에서 1씩만 바뀌어요
+    // 통행료: 남의 땅 칸에 들어가면 지나가는 사람이 10 멸공을 landToll(보관 문서)에 맡기고, 땅 주인이 받아 가요. 같은 사람이 같은 칸에는 받아 간 뒤 1시간이 지나야 다시 내요
     function landPath(id) { return /databases/$(database)/documents/lands/$(id); }
     // 온 칸 넓이(㎡): 칸 가운데 위도의 cos를 테일러 급수로 셈해요 (규칙에는 cos가 없어요)
     function cellArea(i) {
       let r = (i + 0.5) * 0.0017 * 0.017453292519943295;
       return 0.0017 * 110950.0 * 0.0021 * 111320.0 * (1.0 - r * r / 2.0 + r * r * r * r / 24.0);
     }
+    function tollPath(t) { return /databases/$(database)/documents/landToll/$(t); }
     function landCountPath(u) { return /databases/$(database)/documents/landCount/$(u); }
     function landPayPath(p) { return /databases/$(database)/documents/landPay/$(p); }
     function landN(u) { return exists(landCountPath(u)) ? get(landCountPath(u)).data.n : 0; }
@@ -190,6 +192,40 @@ service cloud.firestore {
         && request.resource.data.done == true
         && getAfter(walletPath(request.auth.uid)).data.op.kind == 'lclaim'
         && getAfter(walletPath(request.auth.uid)).data.op.pid == pid
+        && getAfter(walletPath(request.auth.uid)).data.wt == request.time;
+    }
+    // 통행료 보관 문서: 문서 이름은 "낸사람_칸". 낸 사람이 만들고(지갑에서 10 멸공이 빠져요), 땅 주인이 받아 가요. 받아 간 뒤 1시간이 지나면 같은 사람이 같은 칸에서 다시 낼 수 있어요
+    match /landToll/{tid} {
+      allow get: if signedIn() && (resource == null || resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
+      allow list: if signedIn() && request.query.limit <= 30 && resource.data.to == request.auth.uid;
+      allow create: if tollNew(tid);
+      allow update: if
+        // 다시 내기
+        (tollNew(tid) && resource.data.from == request.auth.uid && resource.data.done == true
+          && request.resource.data.land == resource.data.land
+          && request.time >= resource.data.at + duration.value(1, 'h'))
+        ||
+        // 주인이 받기
+        (signedIn() && resource.data.to == request.auth.uid && resource.data.done == false
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['done'])
+          && request.resource.data.done == true
+          && getAfter(walletPath(request.auth.uid)).data.op.kind == 'tclaim'
+          && getAfter(walletPath(request.auth.uid)).data.op.pid == tid
+          && getAfter(walletPath(request.auth.uid)).data.wt == request.time);
+    }
+    function tollNew(tid) {
+      return signedIn()
+        && request.resource.data.keys().hasOnly(['from', 'to', 'land', 'amount', 'done', 'at'])
+        && request.resource.data.from == request.auth.uid
+        && request.resource.data.land is string && request.resource.data.land.matches('^[0-9]{5}_[0-9]{5}$')
+        && tid == request.auth.uid + '_' + request.resource.data.land
+        && request.resource.data.to is string && request.resource.data.to != request.auth.uid
+        && get(landPath(request.resource.data.land)).data.owner == request.resource.data.to
+        && request.resource.data.amount == 10
+        && request.resource.data.done == false
+        && request.resource.data.at == request.time
+        && getAfter(walletPath(request.auth.uid)).data.op.kind == 'toll'
+        && getAfter(walletPath(request.auth.uid)).data.op.pid == tid
         && getAfter(walletPath(request.auth.uid)).data.wt == request.time;
     }
     // 도박장 하루 이득 상한: casino/{uid}에 오늘(UTC 날짜 번호) 번 돈-잃은 돈을 적고, 10만을 넘으면 못 따요 (결과는 앱이 정하는 거라 서버는 이것으로 피해를 막아요)
@@ -1204,6 +1240,31 @@ service cloud.firestore {
             && get(landPayPath(request.resource.data.op.pid)).data.done == false
             && getAfter(landPayPath(request.resource.data.op.pid)).data.done == true
             && request.resource.data.bal == resource.data.bal + get(landPayPath(request.resource.data.op.pid)).data.amount)
+        );
+
+      // 통행료 (따로 둔 까닭: 위 줄에 더하면 규칙 계산 한도를 넘어요)
+      allow update: if isMe(uid)
+        && request.resource.data.keys().hasOnly(['bal', 'rate', 't', 'wt', 'op'])
+        && request.resource.data.wt == request.time
+        && request.time >= resource.data.wt + duration.value(2, 's')
+        && request.resource.data.bal is int
+        && request.resource.data.bal >= 0
+        && request.resource.data.rate == resource.data.rate
+        && request.resource.data.t == resource.data.t
+        && request.resource.data.op.pid is string
+        && (
+          // 내기: 같은 묶음에서 만든 통행료 문서의 금액만큼만 줄어요
+          (request.resource.data.op.kind == 'toll'
+            && getAfter(tollPath(request.resource.data.op.pid)).data.from == uid
+            && getAfter(tollPath(request.resource.data.op.pid)).data.at == request.time
+            && request.resource.data.bal == resource.data.bal - getAfter(tollPath(request.resource.data.op.pid)).data.amount)
+          ||
+          // 받기: 나에게 온, 아직 안 받은 통행료를 받음으로 바꾸는 묶음에서만 그 금액만큼 늘어요
+          (request.resource.data.op.kind == 'tclaim'
+            && get(tollPath(request.resource.data.op.pid)).data.to == uid
+            && get(tollPath(request.resource.data.op.pid)).data.done == false
+            && getAfter(tollPath(request.resource.data.op.pid)).data.done == true
+            && request.resource.data.bal == resource.data.bal + get(tollPath(request.resource.data.op.pid)).data.amount)
         );
 
       // 관리자 토큰 지급: 인증토큰이 맞을 때만, 대상 지갑에 지급한 만큼만 늘어요 (이자 시계와 등급은 그대로예요)

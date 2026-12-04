@@ -560,6 +560,24 @@ pub fn claim_land_pays() {
                 }
             }
         }
+        // 내 땅을 지나간 사람들이 맡겨 둔 통행료 (한 번에 열 개까지, 모아서 한 번만 알려요)
+        if let Ok(list) = cloud::call("tollList", &[]).await {
+            let (mut got, mut n) = (0.0, 0);
+            for p in js_sys::Array::from(&list).iter().take(10) {
+                let tid = cloud::get(&p, "id").as_string().unwrap_or_default();
+                let t2 = tid.clone();
+                let f = Closure::<dyn Fn() -> JsValue>::new(move || cloud::call_now("tollClaim", &[JsValue::from_str(&t2)]).unwrap_or(JsValue::UNDEFINED)).into_js_value();
+                if let Ok(v) = cloud::settle(crate::money::wallet_op(f.unchecked_into()).into()).await {
+                    got += v.as_f64().unwrap_or(0.0);
+                    n += 1;
+                }
+            }
+            if n > 0 {
+                crate::money::log(&dom::obj(&[("t", js_sys::Date::now().into()), ("name", JsValue::from_str(&format!("땅 통행료 {n}건"))), ("cat", "땅".into()), ("icon", "land".into()), ("amt", got.into())]));
+                crate::shell::toast(&format!("내 땅을 지나간 사람들에게 통행료 {}을 받았어요", crate::map::cell_won(got)));
+                dom::vibrate(14);
+            }
+        }
         PAYING.set(false);
     });
 }

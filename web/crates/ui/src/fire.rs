@@ -1617,6 +1617,58 @@ async fn land_ranks() -> R {
         .collect::<js_sys::Array>()
         .into())
 }
+/// 땅 한 칸의 주인 ({owner, name}, 주인이 없으면 null)
+async fn land_get(id: String) -> R {
+    let sn = rethrow(get_doc(d(&["lands", &id])).await)?;
+    if !exists(&sn) {
+        return Ok(JsValue::NULL);
+    }
+    let x = data(&sn);
+    Ok(o(&[("owner", get(&x, "owner")), ("name", get(&x, "name"))]))
+}
+/* ---------- 통행료: 남의 땅에 들어가면 10 멸공을 맡기고, 주인이 받아 가요 ---------- */
+const TOLL: f64 = 10.0;
+/// 통행료 내기: 문서 이름은 "낸사람_칸" (같은 칸은 주인이 받아 간 뒤 1시간이 지나야 다시 내요)
+async fn toll_pay(land: String, to: String) -> R {
+    let uid = uid_of()?;
+    let tid = format!("{uid}_{land}");
+    let r = d(&["landToll", &tid]);
+    let sn = rethrow(get_doc(r.clone()).await)?;
+    let fields = o(&[("from", s(&uid)), ("to", s(&to)), ("land", s(&land)), ("amount", n(TOLL)), ("done", false.into()), ("at", ts())]);
+    let b = batch();
+    // 있던 문서는 받아 간 것만 다시 쓸 수 있어요 (받아 가기 전이거나 1시간이 안 됐으면 서버가 막아요)
+    if exists(&sn) {
+        if get(&data(&sn), "done") != JsValue::TRUE {
+            return Err(o(&[("code", s("pending")), ("message", s("아직 안 받아 간 통행료가 있어요"))]));
+        }
+        m(&b, "update", &[r, fields])?;
+    } else {
+        m(&b, "set", &[r, fields])?;
+    }
+    m(&b, "update", &[wallet_ref()?, o(&[("bal", inc(-TOLL)), ("wt", ts()), ("op", o(&[("kind", s("toll")), ("pid", s(&tid))]))])])?;
+    rethrow(commit(&b).await)?;
+    Ok(n(TOLL))
+}
+/// 나에게 온 아직 안 받은 통행료 (30개까지)
+async fn toll_list() -> R {
+    let snap = rethrow(get_docs(q(c(&["landToll"]), vec![w(s("to"), "==", s(&uid_of()?)), lim(30.0)])).await)?;
+    Ok(docs(&snap)
+        .iter()
+        .filter(|dd| get(&data(dd), "done") != JsValue::TRUE)
+        .map(|dd| o(&[("id", get(dd, "id")), ("land", get(&data(dd), "land")), ("amount", get(&data(dd), "amount"))]))
+        .collect::<js_sys::Array>()
+        .into())
+}
+async fn toll_claim(tid: String) -> R {
+    let r = d(&["landToll", &tid]);
+    let sn = rethrow(get_doc(r.clone()).await)?;
+    let amount = num(&get(&data(&sn), "amount"));
+    let b = batch();
+    m(&b, "update", &[r, o(&[("done", true.into())])])?;
+    m(&b, "update", &[wallet_ref()?, o(&[("bal", inc(amount)), ("wt", ts()), ("op", o(&[("kind", s("tclaim")), ("pid", s(&tid))]))])])?;
+    rethrow(commit(&b).await)?;
+    Ok(n(amount))
+}
 async fn land_count_me() -> R {
     Ok(n(land_n(&uid_of()?).await?))
 }
@@ -2236,6 +2288,10 @@ fn build() -> js_sys::Object {
     am!(api, "landPays", |_a| land_pays().await);
     am!(api, "landPayClaim", |a| land_pay_claim(sa(&a[0])).await);
     am!(api, "landRanks", |_a| land_ranks().await);
+    am!(api, "landGet", |a| land_get(sa(&a[0])).await);
+    am!(api, "tollPay", |a| toll_pay(sa(&a[0]), sa(&a[1])).await);
+    am!(api, "tollList", |_a| toll_list().await);
+    am!(api, "tollClaim", |a| toll_claim(sa(&a[0])).await);
     am!(api, "landCountMe", |_a| land_count_me().await);
     am!(api, "giphyGet", |_a| {
         let sn = get_doc(d(&["meta", "giphy"])).await?;

@@ -478,6 +478,15 @@ pub(crate) fn boot(cloud_v: JsValue) {
         crate::notices::check();
         // 내가 판 땅의 대금이 맡겨져 있으면 받아요 (지갑을 다 읽은 뒤에)
         leptos::prelude::set_timeout(crate::trade::claim_land_pays, std::time::Duration::from_millis(4000));
+        // 앱을 켜 두는 동안에도 90초마다 (화면이 보일 때만) 새 통행료를 받아요
+        leptos::prelude::set_interval(
+            || {
+                if !dom::doc().hidden() {
+                    crate::trade::claim_land_pays();
+                }
+            },
+            std::time::Duration::from_secs(90),
+        );
         // 앱을 다시 열어 보면(뒤에 있다가 돌아오면) 새 공지가 있는지, 팔린 땅의 대금이 있는지 한 번 확인해요
         dom::on(&dom::doc(), "visibilitychange", |_| {
             if !dom::doc().hidden() {
